@@ -9,12 +9,12 @@ Configs are managed with [GNU Stow](https://www.gnu.org/software/stow/): every f
 
 | Package | What |
 |---|---|
-| `dotfiles/zsh` | `~/.zshrc`: zinit plugins, fzf, zoxide, starship, `y` (yazi) |
+| `dotfiles/zsh` | `~/.zshenv` (PATH, for every zsh) and `~/.zshrc` (interactive: zinit plugins, fzf, zoxide, starship, `y` for yazi, `s` for sesh) |
 | `dotfiles/bash` | `~/.config/bash/rc.sh`, sourced from `~/.bashrc`, for plain bash sessions |
-| `dotfiles/tmux` | tmux config and the toggle-terminal script (prefix + Ctrl-j) |
+| `dotfiles/tmux` | tmux config, toggle-terminal script (prefix + Ctrl-j), sesh picker (prefix + T) |
 | `dotfiles/scripts` | `~/.local/scripts/tmux-sessionizer` (Ctrl-f in the shell) |
 | `dotfiles/git` | shared git settings and global ignore (no name or email) |
-| `dotfiles/lazygit`, `dotfiles/zellij`, `dotfiles/vim` | their configs |
+| `dotfiles/lazygit`, `dotfiles/vim` | their configs |
 | `ai/claude` | global agent rules (`CLAUDE.md`) and skills, into `~/.claude` and every `~/.claude-*` |
 | `ai/codex` | the same rules as `~/.codex/AGENTS.md` (a link to `ai/claude/CLAUDE.md`) |
 | `ai/agents` | the same skills in `~/.agents/skills` (Codex) |
@@ -29,7 +29,7 @@ git clone https://github.com/effcamp/dev-tools-templates.git ~/dev-tools-templat
 ```
 
 - `--packages` installs `tools/apt-packages.txt` with apt (skipping any your distro lacks) and
-  `tools/mise-tools.txt` (yazi, zellij, uv) with [mise](https://mise.jdx.dev/), plus Copier.
+  `tools/mise-tools.txt` (yazi, uv, sesh) with [mise](https://mise.jdx.dev/), plus Copier.
   Leave it out to only link the configs.
 - Files are linked with `stow --no-folding`: only files become links, folders stay real, so a
   program writing into `~/.config/...` never writes into this repo.
@@ -40,6 +40,19 @@ git clone https://github.com/effcamp/dev-tools-templates.git ~/dev-tools-templat
 - Machine-specific settings stay outside the repo: `~/.gitconfig` (name, email, per-account
   includes; git reads it after `~/.config/git/config`, so it wins) and `~/.zshrc.local`.
 - zsh as login shell: `chsh -s "$(command -v zsh)"`.
+
+### Shells and coding agents
+
+Agents run commands in shells too, and personal shell tweaks can trip them up: `cd` replaced
+by zoxide jumps somewhere else when a folder doesn't exist, `ls --color=always` puts escape codes
+into output they parse, and an exported `GIT_EDITOR` overrides Claude Code's `GIT_EDITOR=true`,
+so a rebase would hang waiting for an editor. So:
+
+- `~/.zshenv` (read by every zsh) only sets PATH.
+- `~/.zshrc` and `~/.config/bash/rc.sh` stop right away in non-interactive shells and when
+  `CLAUDECODE`, any `CODEX_*` variable or `TERM=dumb` is set. Agents get a plain shell with the
+  right PATH; you get everything else.
+- `GIT_EDITOR` and git's `core.editor` are never set; git falls back to `$VISUAL`/`$EDITOR`.
 
 ### Add a config
 

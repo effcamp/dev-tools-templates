@@ -1,10 +1,9 @@
 # Shared git settings, read from ~/.config/git/config.
 # Name, email and per-account settings belong in ~/.gitconfig on each machine,
 # which git reads after this file, so it wins where both set something.
+# No core.editor on purpose: git uses $VISUAL/$EDITOR, and agents can set GIT_EDITOR=true.
 [init]
 	defaultBranch = main
-[core]
-	editor = vim
 [pull]
 	rebase = true
 [push]
