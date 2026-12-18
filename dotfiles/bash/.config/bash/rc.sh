@@ -1,8 +1,6 @@
 # Extra bash settings, sourced from ~/.bashrc (install.sh adds the line).
 # Kept small: zsh is the main shell, this makes plain bash sessions feel similar.
 
-case ":$PATH:" in *":$HOME/.local/scripts:"*) ;; *) PATH="$HOME/.local/scripts:$PATH" ;; esac
-
 # Coding agents get a plain shell: no aliases, no `cd` replacement (see ~/.zshrc for why).
 [[ $- == *i* ]] || return
 [[ -n $CLAUDECODE || -n $(compgen -v CODEX_) || $TERM == dumb ]] && return
@@ -21,7 +19,7 @@ alias ls='ls --color=auto'
 alias ll='ls -la --color=auto'
 alias c='clear'
 alias lg='lazygit'
-alias s='sesh picker'
+alias s='sesh picker -d'
 
 y() {
   local tmp cwd
@@ -33,7 +31,7 @@ y() {
   rm -f -- "$tmp"
 }
 
-bind -x '"\C-f": tmux-sessionizer'
+bind -x '"\C-f": sesh picker -d'
 has fzf && eval "$(fzf --bash)"
 has zoxide && eval "$(zoxide init --cmd cd bash)"
 has sesh && eval "$(sesh completion bash)"

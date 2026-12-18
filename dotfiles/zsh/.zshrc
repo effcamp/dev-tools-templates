@@ -64,7 +64,7 @@ bindkey '^[[1;5C' forward-word
 bindkey '^[[1;5D' backward-word
 bindkey '^@' autosuggest-accept
 bindkey '^[f' autosuggest-accept
-bindkey -s '^f' 'tmux-sessionizer\n'
+bindkey -s '^f' 'sesh picker -d\n'
 
 # Completion styling
 has dircolors && eval "$(dircolors -b)"
@@ -80,7 +80,7 @@ alias ll='ls -la --color=auto'
 alias c='clear'
 alias lg='lazygit'
 has lazydocker && alias lzd='lazydocker'
-alias s='sesh picker'
+alias s='sesh picker -d'
 
 # y: open yazi, and cd to wherever you were when you quit it.
 y() {

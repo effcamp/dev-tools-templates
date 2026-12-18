@@ -1,0 +1,8 @@
+# sesh: tmux session picker. Open it with Ctrl-f or `s` in the shell, prefix + T in tmux.
+# Lists running sessions, then the git repos below, then folders zoxide has learned.
+
+# Every git repo in ~/projects or ~/1repos, directly inside or one folder down,
+# so projects show up before you've ever cd'ed into them.
+[[source]]
+name = "projects"
+list_command = "find ~/projects ~/1repos -mindepth 2 -maxdepth 3 -name .git -printf '%h\\n' 2>/dev/null | sort | jq -R '{name: (split(\"/\") | last), path: .}' | jq -s ."

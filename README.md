@@ -12,7 +12,7 @@ Configs are managed with [GNU Stow](https://www.gnu.org/software/stow/): every f
 | `dotfiles/zsh` | `~/.zshenv` (PATH, for every zsh) and `~/.zshrc` (interactive: zinit plugins, fzf, zoxide, starship, `y` for yazi, `s` for sesh) |
 | `dotfiles/bash` | `~/.config/bash/rc.sh`, sourced from `~/.bashrc`, for plain bash sessions |
 | `dotfiles/tmux` | tmux config, toggle-terminal script (prefix + Ctrl-j), sesh picker (prefix + T) |
-| `dotfiles/scripts` | `~/.local/scripts/tmux-sessionizer` (Ctrl-f in the shell) |
+| `dotfiles/sesh` | sesh picker config: running sessions, git repos in `~/projects` and `~/1repos`, zoxide folders. Ctrl-f or `s` in the shell |
 | `dotfiles/git` | shared git settings and global ignore (no name or email) |
 | `dotfiles/lazygit`, `dotfiles/vim` | their configs |
 | `ai/claude` | global agent rules (`CLAUDE.md`) and skills, into `~/.claude` and every `~/.claude-*` |
