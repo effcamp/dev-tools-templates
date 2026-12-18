@@ -2,36 +2,60 @@
 
 My dev setup in one place: dotfiles, tools, rules and skills for coding agents, and a
 [Copier](https://copier.readthedocs.io/) template for new projects. Nothing in here is specific to
-one machine, so it works on any Linux or WSL box.
+one machine, so it works on any Debian/Ubuntu box or WSL.
 
-| Folder | What | Where it ends up |
-|---|---|---|
-| `dotfiles/tmux` | tmux settings | `~/.config/tmux/tmux.conf` |
-| `dotfiles/nvim`, `dotfiles/vim` | Neovim and plain Vim settings | `~/.config/nvim`, `~/.vimrc` |
-| `dotfiles/git` | shared git settings and global ignore (no name or email) | `~/.config/git/` |
-| `dotfiles/shell` | aliases and helpers for bash and zsh | sourced from `~/.bashrc` / `~/.zshrc` |
-| `tools/apt-packages.txt` | command-line tools | `./install.sh --packages` |
-| `ai/rules/AGENTS.md` | global rules for every coding agent | `~/.claude/CLAUDE.md` (and any `~/.claude-*/`), `~/.codex/AGENTS.md` |
-| `ai/skills/` | agent skills, e.g. `claim-issue` | `~/.claude/skills/`, `~/.agents/skills/` (Codex) |
-| `copier.yml`, `template/` | template for new repos | `copier copy` |
+Configs are managed with [GNU Stow](https://www.gnu.org/software/stow/): every folder in
+`dotfiles/` and `ai/` is a Stow package laid out like the folder it goes into.
+
+| Package | What |
+|---|---|
+| `dotfiles/zsh` | `~/.zshrc`: zinit plugins, fzf, zoxide, starship, `y` (yazi) |
+| `dotfiles/bash` | `~/.config/bash/rc.sh`, sourced from `~/.bashrc`, for plain bash sessions |
+| `dotfiles/tmux` | tmux config and the toggle-terminal script (prefix + Ctrl-j) |
+| `dotfiles/scripts` | `~/.local/scripts/tmux-sessionizer` (Ctrl-f in the shell) |
+| `dotfiles/git` | shared git settings and global ignore (no name or email) |
+| `dotfiles/lazygit`, `dotfiles/zellij`, `dotfiles/vim` | their configs |
+| `ai/claude` | global agent rules (`CLAUDE.md`) and skills, into `~/.claude` and every `~/.claude-*` |
+| `ai/codex` | the same rules as `~/.codex/AGENTS.md` (a link to `ai/claude/CLAUDE.md`) |
+| `ai/agents` | the same skills in `~/.agents/skills` (Codex) |
+
+No Neovim config yet: plain Neovim is used as the editor until one is added.
 
 ## Set up a machine
 
 ```bash
 git clone https://github.com/effcamp/dev-tools-templates.git ~/dev-tools-templates
-~/dev-tools-templates/install.sh
+~/dev-tools-templates/install.sh --packages
 ```
 
-Everything is linked, not copied, so `git pull` in the clone updates every machine. Files that
-already exist are skipped and listed; `./install.sh --force` moves them aside (`<file>.bak-<date>`)
-and links instead. `--packages` also installs `tools/apt-packages.txt` with apt.
+- `--packages` installs `tools/apt-packages.txt` with apt (skipping any your distro lacks) and
+  `tools/mise-tools.txt` (yazi, zellij, uv) with [mise](https://mise.jdx.dev/), plus Copier.
+  Leave it out to only link the configs.
+- Files are linked with `stow --no-folding`: only files become links, folders stay real, so a
+  program writing into `~/.config/...` never writes into this repo.
+- A package with an existing file in the way is skipped and listed. Compare, then run
+  `./install.sh --force` to move those files aside (`<file>.bak-<date>`) and link.
+- `git pull` in the clone updates every linked config. After adding or removing files, run
+  `./install.sh` again (it restows).
+- Machine-specific settings stay outside the repo: `~/.gitconfig` (name, email, per-account
+  includes; git reads it after `~/.config/git/config`, so it wins) and `~/.zshrc.local`.
+- zsh as login shell: `chsh -s "$(command -v zsh)"`.
 
-Name, email and per-account git settings stay in each machine's own `~/.gitconfig`. Git reads
-that after `~/.config/git/config`, so it wins where both set something.
+### Add a config
+
+Put it under `dotfiles/<program>/` at the path it has relative to `~` (e.g.
+`dotfiles/yazi/.config/yazi/yazi.toml`) and run `./install.sh`.
+
+### Add a skill
+
+Create `ai/claude/skills/<name>/SKILL.md`, then let Codex see it too:
+
+```bash
+ln -s ../../claude/skills/<name> ai/agents/skills/<name>
+./install.sh
+```
 
 ## Start a new project
-
-Needs [Copier](https://copier.readthedocs.io/) (`uv tool install copier` or `pipx install copier`).
 
 ```bash
 copier copy gh:effcamp/dev-tools-templates my-project
@@ -44,9 +68,10 @@ changes. Template versions are git tags (`v0.1.0`, ...); tag a release after cha
 
 ## Keep it public-safe
 
-This repo is public. Before pushing, check that nothing private slipped in: no hostnames, IP
-addresses, email addresses, tokens or account names. Machine-specific setup lives in a separate,
-private repo.
+This repo is public. Because configs are linked, edits made through `~` (by you or an agent)
+land in this repo's working tree. Before committing, check that nothing private slipped in: no
+hostnames, IP addresses, email addresses, tokens or account names. Machine-specific setup lives
+in a separate, private repo.
 
 ## Licence
 

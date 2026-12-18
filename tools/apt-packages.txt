@@ -1,11 +1,20 @@
 # Installed by ./install.sh --packages on Debian or Ubuntu.
+stow
 git
 curl
 jq
 ripgrep
 fd-find
+fzf
+zoxide
+git-delta
+lazygit
+starship
+zsh
 tmux
 vim
 neovim
+file
+7zip
 unzip
 build-essential

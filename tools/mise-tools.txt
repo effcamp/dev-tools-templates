@@ -1,0 +1,4 @@
+# Not packaged by Debian: installed with mise (`mise use -g`) by ./install.sh --packages.
+yazi
+zellij
+uv
