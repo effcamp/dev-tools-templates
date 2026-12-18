@@ -1,0 +1,11 @@
+# Installed by ./install.sh --packages on Debian or Ubuntu.
+git
+curl
+jq
+ripgrep
+fd-find
+tmux
+vim
+neovim
+unzip
+build-essential

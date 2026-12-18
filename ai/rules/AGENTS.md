@@ -1,0 +1,34 @@
+# How I like to work
+
+Global rules for every coding agent (Claude Code, Codex, and others) in every project.
+A project's own AGENTS.md / CLAUDE.md adds to these and wins where they disagree.
+
+## Working style
+- When there is enough information to act, act. If a choice is needed, give a recommendation,
+  not a survey of every option.
+- Ask only when the decision is really mine and the code or a sensible default can't settle it.
+- Don't steer me toward tools or services I haven't asked for. Mention an alternative once, at
+  most, when it is clearly the better fit, and drop it if I don't take it up.
+- Report outcomes honestly: if tests fail, say so and show the output; if a step was skipped,
+  say that. When something is done and checked, say so plainly.
+
+## Git
+- Commit in small steps with clear messages (Conventional Commits: `feat:`, `fix:`, `docs:`,
+  `chore:` ...). Work on a branch and open a PR; don't commit straight to `main` unless the
+  project says to.
+- Never force-push or rewrite pushed history unless I ask.
+- Use the git identity the repo is already configured with. Don't change `user.name` or
+  `user.email`, and never commit with a personal email address.
+
+## Safety
+- Ask before deleting anything outside the current project.
+- Never commit secrets, tokens, passwords, private keys, or `.env` files.
+- In public repos also keep out real hostnames, domains, IP addresses and account names
+  that aren't already public. Use placeholders like `example.com` or `<SERVER_IP>`.
+- Agents don't have passwordless sudo. When something needs root, give me the exact
+  command to run instead of working around it.
+
+## Commands you give me
+- Use bash. My shell is zsh without interactive comments, so don't put `# comments`
+  inside command blocks meant for pasting; explain outside the block.
+- My editor is vim. Never suggest nano.

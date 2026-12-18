@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+{% if language == 'rust' %}/target/
+{% elif language == 'typescript' %}node_modules/
+dist/
+coverage/
+{% endif -%}

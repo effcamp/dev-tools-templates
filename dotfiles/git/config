@@ -1,0 +1,23 @@
+# Shared git settings, read from ~/.config/git/config.
+# Name, email and per-account settings belong in ~/.gitconfig on each machine,
+# which git reads after this file, so it wins where both set something.
+[init]
+	defaultBranch = main
+[core]
+	editor = vim
+[pull]
+	rebase = true
+[push]
+	autoSetupRemote = true
+[fetch]
+	prune = true
+[rebase]
+	autoStash = true
+[diff]
+	algorithm = histogram
+[merge]
+	conflictStyle = zdiff3
+[alias]
+	st = status -sb
+	lg = log --graph --oneline --decorate -20
+	unstage = restore --staged

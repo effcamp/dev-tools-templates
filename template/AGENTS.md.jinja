@@ -1,0 +1,28 @@
+# {{ project_name }}
+
+{{ description or "TODO: what this project is." }}
+
+Rules for coding agents working in this repo. Global preferences come from each agent's own
+global rules file; this file adds what is specific to this project.
+
+## Build and check
+{% if language == 'rust' %}
+- `cargo build`, `cargo test`
+- Before committing: `cargo fmt` and `cargo clippy --all-targets -- -D warnings`
+{% elif language == 'typescript' %}
+- `pnpm install`, `pnpm build`, `pnpm test`
+- Before committing: `pnpm check` (Biome lint + format check) and `pnpm typecheck`
+{% else %}
+- TODO: how to build, run and test this project.
+{% endif %}
+## Workflow
+- Work is tracked in GitHub Issues. Take an issue with the `claim-issue` skill: issues labelled
+  `ready` are free, `in-progress` ones are taken.
+- One branch per issue (`issue-<N>`), small Conventional Commits, a draft PR that says
+  `Closes #<N>`. `main` only changes through PRs.
+- CI (`.github/workflows/ci.yml`) must pass before a PR is marked ready.
+{% if public %}
+## This repo is public
+- Never commit real hostnames, domains, IP addresses, tokens or other secrets. Use placeholders
+  (`example.com`, `<SERVER_IP>`). Real values go in a gitignored `.env`.
+{% endif %}

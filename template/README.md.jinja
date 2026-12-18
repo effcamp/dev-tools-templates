@@ -1,0 +1,28 @@
+# {{ project_name }}
+
+{{ description }}
+
+## Getting started
+{% if language == 'rust' %}
+```bash
+cargo run
+```
+{% elif language == 'typescript' %}
+```bash
+pnpm add -D typescript @types/node @biomejs/biome
+pnpm build
+node dist/index.js
+```
+The first command installs the dev tools at their current versions and creates the lockfile.
+{% endif %}
+## Set up the GitHub repo
+
+Labels for the issue workflow (once per repo):
+
+```bash
+gh label create ready --color 0E8A16 --description "Free to pick up"
+gh label create in-progress --color FBCA04 --description "Someone is working on it"
+```
+
+Made from [dev-tools-templates](https://github.com/effcamp/dev-tools-templates). Pull template
+changes with `copier update`.

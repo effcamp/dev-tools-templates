@@ -1,0 +1,40 @@
+# Copier template for new projects. The files are in template/.
+#   copier copy gh:effcamp/dev-tools-templates <folder>
+#   copier update            (inside a generated project, to pull template changes)
+_subdirectory: template
+_templates_suffix: .jinja
+_min_copier_version: "9.0"
+
+project_name:
+  type: str
+  help: Project name (also the repo name)
+  validator: "{% if not project_name %}Required{% endif %}"
+
+description:
+  type: str
+  help: One-line description
+  default: ""
+
+github_owner:
+  type: str
+  help: GitHub account or organization that will own the repo
+  validator: "{% if not github_owner %}Required{% endif %}"
+
+language:
+  type: str
+  help: Main language
+  choices:
+    None (docs, scripts, config): none
+    Rust: rust
+    TypeScript (Node, pnpm, Biome): typescript
+  default: none
+
+public:
+  type: bool
+  help: Will the repo be public?
+  default: true
+
+slug:
+  type: str
+  default: "{{ project_name | lower | replace(' ', '-') | replace('_', '-') }}"
+  when: false

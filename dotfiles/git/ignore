@@ -1,0 +1,7 @@
+# Ignored in every repo (git's default global ignore file: ~/.config/git/ignore).
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.env
+.env.local
