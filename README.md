@@ -36,9 +36,11 @@ git clone https://github.com/effcamp/dev-tools-templates.git ~/dev-tools-templat
 - A package with an existing file in the way is skipped and listed. Compare, then run
   `./install.sh --force` to move those files aside (`<file>.bak-<date>`) and link.
 - `git pull` in the clone updates every linked config. After adding or removing files, run
-  `./install.sh` again (it restows).
+  `./install.sh` again (it restows). Update a machine: `git -C ~/dev-tools-templates pull && ~/dev-tools-templates/install.sh`.
+- Agents working in this repo follow [AGENTS.md](AGENTS.md).
 - Machine-specific settings stay outside the repo: `~/.gitconfig` (name, email, per-account
-  includes; git reads it after `~/.config/git/config`, so it wins) and `~/.zshrc.local`.
+  includes; git reads it after `~/.config/git/config`, so it wins), `~/.profile` or `~/.zshenv.local`
+  (environment) and `~/.zshrc.local` (interactive zsh).
 - zsh as login shell: `chsh -s "$(command -v zsh)"`.
 
 ### Shells and coding agents
@@ -48,7 +50,8 @@ by zoxide jumps somewhere else when a folder doesn't exist, `ls --color=always` 
 into output they parse, and an exported `GIT_EDITOR` overrides Claude Code's `GIT_EDITOR=true`,
 so a rebase would hang waiting for an editor. So:
 
-- `~/.zshenv` (read by every zsh) only sets PATH.
+- `~/.zshenv` (read by every zsh) only sets the environment: it loads `~/.profile`, where
+  installers like rustup put their setup, so zsh and agents running zsh find the same tools as bash.
 - `~/.zshrc` and `~/.config/bash/rc.sh` stop right away in non-interactive shells and when
   `CLAUDECODE`, any `CODEX_*` variable or `TERM=dumb` is set. Agents get a plain shell with the
   right PATH; you get everything else.

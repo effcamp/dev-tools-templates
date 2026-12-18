@@ -32,3 +32,12 @@ A project's own AGENTS.md / CLAUDE.md adds to these and wins where they disagree
 - Use bash. My shell is zsh without interactive comments, so don't put `# comments`
   inside command blocks meant for pasting; explain outside the block.
 - My editor is vim. Never suggest nano.
+
+## My setup files
+- These global rules, my agent skills and my dotfiles live in one git repo, `~/dev-tools-templates`
+  (public). `~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`, `~/.claude/skills/<name>`, `~/.zshrc`,
+  `~/.config/tmux/tmux.conf` and similar are symlinks into it (GNU Stow), so editing them edits
+  the repo.
+- When I ask to change a global rule, skill or config, or say a preference should hold for every
+  project, change it in that repo, then commit and push there, following that repo's AGENTS.md
+  (including its public-safety check). Project-specific rules go in the project's own AGENTS.md.
