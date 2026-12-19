@@ -42,7 +42,10 @@ next queued task starts the moment the previous turn ends, which has three conse
   its PR, a merge, a deploy. Once its turn ends, the next task starts, and nobody comes back to the
   waiting work. Say so in every queued message, e.g. "wait with `gh pr checks <n> --watch` until
   every check has finished, then merge; don't end your turn while CI runs". The same goes for a
-  PR left open for the user: wait for green CI first.
+  PR left open for the user: wait for green CI first. Workers still sometimes end early (they may
+  expect a PR watch to wake them later). So when a queued task depends on an earlier one, have it
+  check the dependency first and stop if it isn't met, and check the thread yourself once the
+  dependency lands: the early-stopped task won't restart by itself.
 - **`notifyOnCompletion` only wakes you for the thread's first run.** The queued runs end silently.
   Watch for their results yourself: for example a Monitor that polls the repo's PRs and prints each
   one that opens, merges or closes (re-arm it when it expires), or read the thread when the user
