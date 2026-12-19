@@ -1,18 +1,18 @@
 ---
 name: to-claude-2
-description: Start a task in a new T3 Code thread running Claude Opus 5.5 on the second Claude provider (instance claude-2). Use when the user asks to send, hand or kick off a task to claude-2, Claude 2, or the second Claude account.
+description: Start a task in a new T3 Code thread running Claude Opus 5.5 (high effort) on the second Claude provider (instance claude-2). Use when the user asks to send, hand or kick off a task to claude-2, Claude 2, or the second Claude account.
 ---
 
 # Hand a task to Claude (claude-2 provider)
 
-Default: provider instance `claude-2`, model `claude-opus-5-5`, the provider's default effort.
-Set `options.effort` (low, medium, high, xhigh, max) only if the user names one. This is a separate
+Default: provider instance `claude-2`, model `claude-opus-5-5`, effort `high`.
+Use another effort (low, medium, high, xhigh, max) if the user names one. This is a separate
 account with its own usage limits.
 
 ## How
 
 1. Launch the thread with `t3_thread_launch`:
-   - `modelSelection`: `{ instanceId: "claude-2", model: "claude-opus-5-5" }` (plus `options: { effort: "..." }` if asked)
+   - `modelSelection`: `{ instanceId: "claude-2", model: "claude-opus-5-5", options: { effort: "high" } }`
    - `title`: a few words for the task; `message`: the full task. The new thread does not see
      this conversation, so include the goal, constraints, where things are, what "done" means, and
      ask it to end with a short report (outcome, changes, how it checked, open questions).
