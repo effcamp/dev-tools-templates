@@ -17,7 +17,8 @@ Configs are managed with [GNU Stow](https://www.gnu.org/software/stow/): every f
 | `dotfiles/lazygit`, `dotfiles/vim` | their configs |
 | `ai/claude` | global agent rules (`CLAUDE.md`) and skills, into `~/.claude` and every `~/.claude-*` |
 | `ai/codex` | the same rules as `~/.codex/AGENTS.md` (a link to `ai/claude/CLAUDE.md`) |
-| `ai/agents` | the same skills in `~/.agents/skills` (Codex) |
+| `ai/gemini` | the same rules as `~/.gemini/GEMINI.md` for Antigravity (`agy`) |
+| `ai/agents` | the same skills in `~/.agents/skills` (Codex, Antigravity) |
 
 No Neovim config yet: plain Neovim is used as the editor until one is added.
 
@@ -64,7 +65,7 @@ Put it under `dotfiles/<program>/` at the path it has relative to `~` (e.g.
 
 ### Add a skill
 
-Create `ai/claude/skills/<name>/SKILL.md`, then let Codex see it too:
+Create `ai/claude/skills/<name>/SKILL.md`, then let Codex and Antigravity see it too:
 
 ```bash
 ln -s ../../claude/skills/<name> ai/agents/skills/<name>

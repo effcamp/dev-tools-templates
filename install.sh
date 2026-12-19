@@ -97,6 +97,7 @@ for d in "$HOME/.claude" "$HOME"/.claude-*/; do
   stow_pkg "$REPO/ai" claude "${d%/}"
 done
 stow_pkg "$REPO/ai" codex "$HOME/.codex"
+stow_pkg "$REPO/ai" gemini "$HOME/.gemini"
 stow_pkg "$REPO/ai" agents "$HOME/.agents"
 
 say "Done"
