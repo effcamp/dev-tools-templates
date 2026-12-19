@@ -32,6 +32,29 @@ judgment, and the user's instructions win.
 - Several independent tasks can run at once. Tasks that touch the same files go one after another.
 - Always give the user each thread's `link` when you start it and when it reports back.
 
+## Queuing several tasks in one thread
+
+To run a list of tasks one after another in a single worker thread, launch it with the first task,
+then add each later task with `t3_thread_send` (`mode: "queue"`, often `freshContext: true`). The
+next queued task starts the moment the previous turn ends, which has three consequences:
+
+- **The worker must not end its turn while something it has to finish is still running**: CI on
+  its PR, a merge, a deploy. Once its turn ends, the next task starts, and nobody comes back to the
+  waiting work. Say so in every queued message, e.g. "wait with `gh pr checks <n> --watch` until
+  every check has finished, then merge; don't end your turn while CI runs". The same goes for a
+  PR left open for the user: wait for green CI first.
+- **`notifyOnCompletion` only wakes you for the thread's first run.** The queued runs end silently.
+  Watch for their results yourself: for example a Monitor that polls the repo's PRs and prints each
+  one that opens, merges or closes (re-arm it when it expires), or read the thread when the user
+  asks.
+- **With `freshContext`, every queued message must stand alone**: the task plus all the rules,
+  because the worker no longer sees the earlier messages. Queued messages can still be edited
+  (`t3_queue`) until they start, so a lesson from task 1 can be added to the rest.
+
+When two lanes run in parallel, anything numbered in sequence (decision records, migrations,
+changelog entries) can collide, including numbers held by **open PRs** that main doesn't show yet.
+Tell workers to check main and every open PR before they pick a number.
+
 ## A ledger file, so nothing depends on this thread's memory
 
 Keep a short markdown ledger the moment there's more than one task in flight. Long threads get
