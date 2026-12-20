@@ -40,7 +40,9 @@ an eye on usage limits so work doesn't stall when one fills up.
 **Check the limits before each hand-off.** Run `provider-usage` (next to this file, so
 `~/.claude/skills/orchestrate/provider-usage`; `--json` for scripts). It prints one line per
 provider: 5-hour %, time to its reset, weekly %, time to its reset, and how fresh the figure is
-(`live`, or the age of Codex's log). Note the figures in the ledger with the hand-off. Call it
+(`live`, or the age of Codex's log). Antigravity has two rows with separate quotas:
+`antigravity` (Gemini models, for `to-gemini`) and `antigravity-3p` (its Claude/GPT pool, for
+`to-agy-opus`). Note the figures in the ledger with the hand-off. Call it
 freely: figures read live in the last 60 s are reused (`cached 40s`, no note; JSON
 `reused: true`) instead of querying the providers again, whose usage endpoints rate-limit. Use
 `--fresh` only when a decision depends on a figure being exact. A provider
@@ -58,6 +60,10 @@ cached figures it shows only the reason; treat that provider as unknown, not as 
   that CI really finished.
 - Gemini (`to-gemini`): careful and mostly correct (one real bug), on a quota separate from the
   others. Good for parallel lanes, second opinions and reviews, and as spare capacity.
+- Opus through Antigravity (`to-agy-opus`): Claude on Google's separate Claude/GPT pool (the
+  `antigravity-3p` row). Its size isn't published, and an early sample showed it filling fast
+  (12 % of the 5-hour window and 6 % of the week in the first ~3 minutes of one Opus task). Use
+  it as spare Claude capacity, and watch its weekly figure.
 
 **Then headroom.**
 - Skip a provider above about 85 % of its 5-hour window or 90 % of its weekly, unless that window
