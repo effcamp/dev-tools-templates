@@ -18,7 +18,9 @@ Tokens are read only in memory (Claude) or by the providers' own CLIs. They are 
 logged, written out, or put on a command line. An expired token or a 401 is reported as a stale
 login instead of being refreshed, because refreshing could sign the real CLI out.
 
-After each live read the figures alone (percentages, reset times, read time; no tokens or
+Figures read live in the last 60 s (--max-age) are reused without asking the provider again, so
+the script can run before every hand-off without hammering usage endpoints; --fresh always reads
+live. After each live read the figures alone (percentages, reset times, read time; no tokens or
 account details) are saved per provider to $XDG_CACHE_HOME/provider-usage/last.json (default
 ~/.cache, mode 600). When a provider can't be read live, its last saved figures are shown as
 `cached <age>` instead. A window whose reset time has passed shows as 0 % with "reset since".
@@ -465,12 +467,23 @@ def finish(entry, status, result, t):
             "age_seconds": int(max(0, t - read_at)), "tight": tight}
 
 
-def read_one(name, driver, config, cache):
+def usable_cache(cache, name, driver):
+    cached = cache.get(name)
+    if not isinstance(cached, dict) or cached.get("driver") != driver or "read_at" not in cached:
+        return None
+    return cached
+
+
+def read_one(name, driver, config, cache, max_age=0):
     """-> (row, figures to cache or None, bug?)"""
     entry = {"name": name, "driver": driver}
     reader = READERS.get(driver)
     if reader is None:
         return {**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}, None, False
+    cached = usable_cache(cache, name, driver)
+    t = now_ts()
+    if cached and 0 <= t - cached["read_at"] < max_age:
+        return finish(entry, "ok", {**from_cache(cached), "reused": True}, t), None, False
     bug, failure, result = False, None, None
     try:
         result = reader(config)
@@ -481,9 +494,6 @@ def read_one(name, driver, config, cache):
     except Exception as e:  # a bug here; report it and exit non-zero at the end
         failure, bug = ("error", f"{type(e).__name__}: {e}"[:160]), True
     t = now_ts()
-    cached = cache.get(name)
-    if cached and cached.get("driver") != driver:
-        cached = None
     save = None
     if result is not None and result["source"] == "live":
         result["read_at"] = t
@@ -491,15 +501,14 @@ def read_one(name, driver, config, cache):
         result = copy.deepcopy(result)
     elif result is not None and cached and cached["read_at"] > result["read_at"]:
         note = result.get("note")
-        result = from_cache(cached)  # an earlier live read is newer than this log record
+        result = {**from_cache(cached), "reused": False}  # a live read newer than the log
         if note:
             result["note"] = note
     elif result is None:
         status, note = failure
         if not cached:
             return {**entry, "status": status, "note": note}, None, bug
-        result = from_cache(cached)
-        result["note"] = note
+        result = {**from_cache(cached), "reused": False, "note": note}
     return finish(entry, "ok", result, t), save, bug
 
 
@@ -512,19 +521,23 @@ def fmt_pct(w):
 def fmt_source(r):
     if r["source"] == "live":
         return "live"
-    age = fmt_span(r["age_seconds"]) if r["age_seconds"] >= 60 else "<1m"
+    age = fmt_span(r["age_seconds"]) if r["age_seconds"] >= 60 else f"{r['age_seconds']}s"
     return f"log {age} old" if r["source"] == "log" else f"cached {age}"
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    ap.add_argument("--max-age", type=float, default=60, metavar="SECONDS",
+                    help="reuse figures read live within this many seconds (default 60)")
+    ap.add_argument("--fresh", action="store_true", help="always read live (--max-age 0)")
     args = ap.parse_args()
 
     instances = provider_instances()
     cache = load_cache()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(instances))) as pool:
-        results = list(pool.map(lambda i: read_one(*i, cache), instances))
+        max_age = 0 if args.fresh else max(0.0, args.max_age)
+        results = list(pool.map(lambda i: read_one(*i, cache, max_age), instances))
     rows = [r for r, _, _ in results]
     save_cache({r["name"]: s for r, s, _ in results if s})
     bug = any(b for _, _, b in results)
