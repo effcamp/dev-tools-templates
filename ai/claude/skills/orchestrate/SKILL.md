@@ -28,7 +28,7 @@ judgment, and the user's instructions win.
   on its own. Use `isolation: "worktree"` when it changes code alongside other work.
 - `t3_thread_launch` with `notifyOnCompletion: true` when the user wants a thread they can open and
   talk to themselves (give it a worktree for code changes).
-- A particular model or account: the `to-codex`, `to-claude`, `to-claude-2` and `to-gemini` skills.
+- A particular model or account: the `to-codex`, `to-claude`, `to-claude-2`, `to-gemini` and `to-agy-opus` skills.
 - Several independent tasks can run at once. Tasks that touch the same files go one after another.
 - Always give the user each thread's `link` when you start it and when it reports back.
 

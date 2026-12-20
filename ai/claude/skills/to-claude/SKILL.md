@@ -1,6 +1,6 @@
 ---
 name: to-claude
-description: Start a task in a new T3 Code thread running Claude Opus 5.5 (high effort) on the main Claude provider (instance claudeAgent). Use when the user asks to send, hand or kick off a task to Claude, Opus, or the main Claude account.
+description: Start a task in a new T3 Code thread running Claude Opus 5.5 (high effort) on the main Claude provider (instance claudeAgent). Use when the user asks to send, hand or kick off a task to Claude, Opus, or the main Claude account (not "via Antigravity/Google": that is to-agy-opus).
 ---
 
 # Hand a task to Claude (main provider)
