@@ -1,0 +1,459 @@
+#!/usr/bin/env python3
+"""Show how much of each AI provider's usage limits is used on this machine.
+
+One line per T3 Code provider instance: 5-hour window %, time to its reset, weekly %, time to
+its reset, and how fresh the figure is. `--json` gives the same for scripts.
+
+How each provider is read (all read-only; no login is ever refreshed):
+  claudeAgent / other Claude instances  GET api.anthropic.com/api/oauth/usage with the access
+      token from that instance's Claude config dir (<dir>/.credentials.json). The config dirs
+      come from T3 Code's settings (providerInstances.*.config.homePath), default ~/.claude.
+  codex        `codex app-server` request `account/rateLimits/read` (live) when Codex's access
+      token is still valid; otherwise the newest `rate_limits` record in
+      $CODEX_HOME/sessions/**/rollout-*.jsonl (written on every Codex reply).
+  antigravity  `agy usage --json`, run the way T3 Code runs it: a throwaway HOME whose token
+      file is a symlink to T3's Antigravity login. Skipped if that token has expired.
+
+Tokens are read only in memory (Claude) or by the providers' own CLIs. They are never printed,
+logged, written out, or put on a command line. An expired token or a 401 is reported as a stale
+login instead of being refreshed, because refreshing could sign the real CLI out.
+
+Exit status is 0 even when a provider can't be read; non-zero means a bug in this script.
+"""
+
+import argparse
+import base64
+import concurrent.futures
+import datetime as dt
+import glob
+import json
+import os
+import re
+import select
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+
+HOME = os.path.expanduser("~")
+T3_DIR = os.path.join(HOME, ".t3", "userdata")
+USER_AGENT = "provider-usage/1.0"
+HTTP_TIMEOUT = 8
+CODEX_TIMEOUT = 10
+AGY_TIMEOUT = 20
+STALE = "stale login (open that provider once to refresh)"
+
+# Thresholds from the orchestrate skill's routing rules; shown as a hint only.
+TIGHT_5H = 85
+TIGHT_WEEK = 90
+
+
+class Unavailable(Exception):
+    """A provider can't be read right now (not a bug in this script)."""
+
+
+def now_ts():
+    return time.time()
+
+
+def parse_time(value):
+    """ISO-8601 string or Unix seconds -> Unix seconds (float), or None."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    s = value.strip().replace("Z", "+00:00")
+    s = re.sub(r"(\.\d{6})\d+", r"\1", s)  # Go writes nanoseconds; Python takes microseconds
+    t = dt.datetime.fromisoformat(s)
+    if t.tzinfo is None:
+        t = t.replace(tzinfo=dt.timezone.utc)
+    return t.timestamp()
+
+
+def fmt_span(seconds):
+    if seconds is None:
+        return "?"
+    if seconds <= 0:
+        return "now"
+    m = int(seconds // 60)
+    d, m = divmod(m, 1440)
+    h, m = divmod(m, 60)
+    if d:
+        return f"{d}d{h}h"
+    if h:
+        return f"{h}h{m:02d}m"
+    return f"{m}m"
+
+
+def window(used, resets_at):
+    used = None if used is None else max(0.0, float(used))
+    return {"used_percent": None if used is None else round(used, 1), "resets_at": resets_at}
+
+
+def t3_settings():
+    try:
+        with open(os.path.join(T3_DIR, "settings.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def provider_instances():
+    """[(instance id, driver, config)] from T3 Code's settings, with the default instances."""
+    inst = t3_settings().get("providerInstances") or {}
+    out = []
+    for default in ("claudeAgent", "codex"):
+        if default not in inst:
+            out.append((default, default, {}))
+    for name, conf in inst.items():
+        if conf.get("enabled", True) is False:
+            continue
+        out.append((name, conf.get("driver", name), conf.get("config") or {}))
+    order = {"claudeAgent": 0, "codex": 1, "antigravity": 2}
+    out.sort(key=lambda x: (order.get(x[1], 9), x[0] != x[1], x[0]))
+    return out
+
+
+# ---------------------------------------------------------------- Claude
+
+
+def read_claude(config):
+    cfg_dir = os.path.expanduser(config.get("homePath") or os.path.join(HOME, ".claude"))
+    path = os.path.join(cfg_dir, ".credentials.json")
+    try:
+        with open(path) as f:
+            oauth = json.load(f).get("claudeAiOauth") or {}
+    except FileNotFoundError:
+        raise Unavailable("no stored Claude login found")
+    token = oauth.get("accessToken")
+    if not token:
+        raise Unavailable("no stored Claude login found")
+    expires = oauth.get("expiresAt")
+    if expires and expires / 1000 <= now_ts() + 60:
+        raise Unavailable(STALE)
+    req = urllib.request.Request(
+        "https://api.anthropic.com/api/oauth/usage",
+        headers={
+            "Authorization": "Bearer " + token,
+            "anthropic-beta": "oauth-2025-04-20",
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+        },
+    )
+    del token
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            body = json.load(r)
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            raise Unavailable(STALE)
+        raise Unavailable(f"usage endpoint answered HTTP {e.code}")
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise Unavailable(f"usage endpoint unreachable ({type(e).__name__})")
+
+    def win(key):
+        w = body.get(key) or {}
+        used = w.get("utilization_precise", w.get("utilization"))
+        return window(used, parse_time(w.get("resets_at")))
+
+    return {"five_hour": win("five_hour"), "weekly": win("seven_day"), "source": "live"}
+
+
+# ---------------------------------------------------------------- Codex
+
+
+def codex_token_valid(codex_home):
+    """True if Codex's access token has more than 5 minutes left (so nothing will refresh it)."""
+    try:
+        with open(os.path.join(codex_home, "auth.json")) as f:
+            tok = (json.load(f).get("tokens") or {}).get("access_token") or ""
+        part = tok.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(part + "=" * (-len(part) % 4)))
+        del tok, part
+        return float(claims["exp"]) > now_ts() + 300
+    except (OSError, ValueError, IndexError, KeyError, TypeError):
+        return False
+
+
+def codex_windows(snapshot, used_key, reset_key, mins_key):
+    """Map Codex's primary/secondary windows to 5-hour and weekly by their length."""
+    out = {}
+    for slot in ("primary", "secondary"):
+        w = snapshot.get(slot)
+        if not w:
+            continue
+        mins = w.get(mins_key)
+        key = "five_hour" if mins == 300 or (mins is None and slot == "primary") else "weekly"
+        if mins and mins not in (300, 10080):
+            key = "five_hour" if mins < 1440 else "weekly"
+        out[key] = window(w.get(used_key), parse_time(w.get(reset_key)))
+    return out
+
+
+def codex_live():
+    exe = shutil.which("codex")
+    if not exe:
+        raise Unavailable("codex not installed")
+    workdir = tempfile.mkdtemp(prefix="provider-usage-codex-")
+    proc = subprocess.Popen(
+        [exe, "app-server"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, cwd=workdir, text=True,
+    )
+    try:
+        def send(msg):
+            proc.stdin.write(json.dumps(msg) + "\n")
+            proc.stdin.flush()
+
+        send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {"clientInfo": {"name": "provider-usage", "version": "1.0"}}})
+        deadline = now_ts() + CODEX_TIMEOUT
+        while now_ts() < deadline:
+            ready, _, _ = select.select([proc.stdout], [], [], 0.5)
+            if not ready:
+                if proc.poll() is not None:
+                    raise Unavailable("codex app-server exited")
+                continue
+            line = proc.stdout.readline()
+            if not line:
+                raise Unavailable("codex app-server exited")
+            msg = json.loads(line)
+            if msg.get("id") == 1:
+                if "error" in msg:
+                    raise Unavailable("codex app-server refused initialize")
+                send({"jsonrpc": "2.0", "method": "initialized"})
+                send({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read",
+                      "params": {"excludeResetCreditDetails": True}})
+            elif msg.get("id") == 2:
+                if "error" in msg:
+                    raise Unavailable("codex rate-limit read failed")
+                snap = (msg.get("result") or {}).get("rateLimits") or {}
+                wins = codex_windows(snap, "usedPercent", "resetsAt", "windowDurationMins")
+                if not wins:
+                    raise Unavailable("codex returned no rate-limit windows")
+                return wins
+        raise Unavailable("codex app-server timed out")
+    finally:
+        proc.terminate()
+        try:
+            proc.wait(3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(workdir, ignore_errors=True)
+
+
+def newest_rollouts(sessions, limit=5):
+    files = glob.glob(os.path.join(sessions, "*", "*", "*", "rollout-*.jsonl"))
+    files.sort(key=lambda p: os.stat(p).st_mtime, reverse=True)
+    return files[:limit]
+
+
+def last_rate_limits(path):
+    """The newest non-empty rate_limits record in a rollout file, with its timestamp."""
+    with open(path, "rb") as f:
+        f.seek(0, os.SEEK_END)
+        size = f.tell()
+        chunk = 1 << 20
+        while True:
+            start = max(0, size - chunk)
+            f.seek(start)
+            lines = f.read(size - start).splitlines()
+            if start:
+                lines = lines[1:]  # first line may be cut
+            for raw in reversed(lines):
+                if b'"rate_limits"' not in raw:
+                    continue
+                try:
+                    rec = json.loads(raw)
+                except ValueError:
+                    continue
+                rl = (rec.get("payload") or {}).get("rate_limits")
+                if rl and (rl.get("primary") or rl.get("secondary")):
+                    return rl, parse_time(rec.get("timestamp"))
+            if not start:
+                return None, None
+            chunk *= 4
+
+
+def codex_log(codex_home):
+    sessions = os.path.join(codex_home, "sessions")
+    for path in newest_rollouts(sessions):
+        rl, ts = last_rate_limits(path)
+        if rl:
+            ts = ts or os.stat(path).st_mtime
+            wins = codex_windows(rl, "used_percent", "resets_at", "window_minutes")
+            note = None
+            for w in wins.values():
+                if w["resets_at"] and w["resets_at"] <= now_ts():
+                    w["used_percent"] = 0.0  # window reset since; no Codex reply here since then
+                    note = "a window reset since the log record"
+            return wins, ts, note
+    raise Unavailable("no rate_limits record in Codex session logs")
+
+
+def read_codex(config):
+    codex_home = os.path.expanduser(
+        config.get("homePath") or os.environ.get("CODEX_HOME") or os.path.join(HOME, ".codex"))
+    live_err = None
+    if codex_token_valid(codex_home):
+        try:
+            wins = codex_live()
+            return {**wins, "source": "live"}
+        except (Unavailable, OSError, ValueError) as e:
+            live_err = str(e)
+    else:
+        live_err = "access token expired, not refreshing"
+    wins, ts, note = codex_log(codex_home)
+    age = now_ts() - ts
+    out = {**wins, "source": f"log {fmt_span(age)} old", "age_seconds": int(age)}
+    notes = [n for n in (note, f"live read skipped: {live_err}" if live_err else None) if n]
+    if notes:
+        out["note"] = "; ".join(notes)
+    return out
+
+
+# ---------------------------------------------------------------- Antigravity
+
+
+def read_antigravity(config):
+    exe = shutil.which("agy")
+    if not exe:
+        raise Unavailable("agy not installed")
+    tokens = glob.glob(os.path.join(
+        T3_DIR, "providers", "antigravity", "*", "antigravity-acp", "antigravity-oauth-token"))
+    if not tokens:
+        raise Unavailable("no T3 Antigravity login found (sign in from T3 Code)")
+    token_file = max(tokens, key=lambda p: os.stat(p).st_mtime)
+    try:
+        with open(token_file) as f:
+            expiry = parse_time((json.load(f).get("token") or {}).get("expiry"))
+    except (OSError, ValueError):
+        raise Unavailable("unreadable Antigravity login")
+    if expiry is None or expiry <= now_ts() + 60:
+        raise Unavailable(STALE)
+    home = tempfile.mkdtemp(prefix="provider-usage-agy-")
+    try:
+        cli_dir = os.path.join(home, ".gemini", "antigravity-cli")
+        os.makedirs(cli_dir, mode=0o700)
+        os.symlink(token_file, os.path.join(cli_dir, "antigravity-oauth-token"))
+        env = {
+            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
+            "HOME": home,
+            "USERPROFILE": home,
+            "LANG": "C.UTF-8",
+            "SSH_CONNECTION": "127.0.0.1 0 127.0.0.1 0",  # no browser sign-in
+            "AGY_ACP_FORCE_FILE_STORAGE": "1",
+            "AGY_CLI_DISABLE_AUTO_UPDATE": "true",
+        }
+        try:
+            r = subprocess.run([exe, "usage", "--json"], cwd=home, env=env, capture_output=True,
+                               text=True, timeout=AGY_TIMEOUT, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            raise Unavailable("agy usage timed out")
+    finally:
+        shutil.rmtree(home, ignore_errors=True)
+    if r.returncode != 0:
+        if re.search(r"sign in", r.stderr, re.I):
+            raise Unavailable(STALE)
+        raise Unavailable(f"agy usage failed (exit {r.returncode})")
+    data = json.loads(r.stdout)
+    if data.get("status") != "SUCCESS":
+        raise Unavailable("agy usage did not succeed")
+    groups = {}
+    for g in (data.get("command") or {}).get("data", {}).get("groups") or []:
+        for b in g.get("buckets") or []:
+            frac = b.get("remaining_fraction")
+            if frac is None:
+                continue
+            group = b.get("id", "").rsplit("-", 1)[0] or "other"
+            key = {"5h": "five_hour", "weekly": "weekly"}.get(b.get("window"))
+            if key:
+                groups.setdefault(group, {})[key] = window(
+                    (1 - float(frac)) * 100, parse_time(b.get("reset_time")))
+    main = groups.get("gemini") or next(iter(groups.values()), None)
+    if not main:
+        raise Unavailable("agy usage returned no quota buckets")
+    out = {**main, "source": "live"}
+    others = {k: v for k, v in groups.items() if v is not main}
+    if others:
+        out["other_groups"] = others
+    return out
+
+
+# ---------------------------------------------------------------- main
+
+READERS = {"claudeAgent": read_claude, "codex": read_codex, "antigravity": read_antigravity}
+
+
+def read_one(name, driver, config):
+    entry = {"name": name, "driver": driver}
+    reader = READERS.get(driver)
+    if reader is None:
+        return {**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}, False
+    try:
+        result = reader(config)
+    except Unavailable as e:
+        status = "stale_login" if str(e) == STALE else "unavailable"
+        return {**entry, "status": status, "note": str(e)}, False
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        return {**entry, "status": "unavailable", "note": f"{type(e).__name__}: {e}"[:160]}, False
+    except Exception as e:  # a bug here; report it and exit non-zero at the end
+        return {**entry, "status": "error", "note": f"{type(e).__name__}: {e}"[:160]}, True
+    t = now_ts()
+    tight = []
+    for key, limit, label in (("five_hour", TIGHT_5H, "5h"), ("weekly", TIGHT_WEEK, "week")):
+        w = result.get(key)
+        if w:
+            w["resets_in"] = fmt_span(w["resets_at"] - t) if w["resets_at"] else None
+            if w["resets_at"]:
+                w["resets_at"] = dt.datetime.fromtimestamp(
+                    w["resets_at"], dt.timezone.utc).isoformat(timespec="seconds")
+            if w["used_percent"] is not None and w["used_percent"] >= limit:
+                tight.append(label)
+    return {**entry, "status": "ok", **result, "tight": tight}, False
+
+
+def fmt_pct(w):
+    if not w or w.get("used_percent") is None:
+        return "?"
+    return f"{round(w['used_percent'])}%"
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--json", action="store_true", help="print JSON instead of a table")
+    args = ap.parse_args()
+
+    instances = provider_instances()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(instances))) as pool:
+        results = list(pool.map(lambda i: read_one(*i), instances))
+    rows = [r for r, _ in results]
+    bug = any(b for _, b in results)
+
+    if args.json:
+        checked = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        json.dump({"checked_at": checked, "thresholds": {"five_hour": TIGHT_5H,
+                   "weekly": TIGHT_WEEK}, "providers": rows}, sys.stdout, indent=2)
+        print()
+    else:
+        width = max([len("provider")] + [len(r["name"]) for r in rows])
+        print(f"{'provider':<{width}}  {'5h':>4} {'resets':>6}  {'week':>4} {'resets':>6}  source")
+        for r in rows:
+            if r["status"] != "ok":
+                print(f"{r['name']:<{width}}  {r['status']}: {r.get('note', '')}")
+                continue
+            five, week = r.get("five_hour"), r.get("weekly")
+            line = (f"{r['name']:<{width}}  {fmt_pct(five):>4} {(five or {}).get('resets_in') or '?':>6}"
+                    f"  {fmt_pct(week):>4} {(week or {}).get('resets_in') or '?':>6}  {r['source']}")
+            if r.get("tight"):
+                line += "  [tight: " + ", ".join(r["tight"]) + "]"
+            if r.get("note"):
+                line += f"  ({r['note']})"
+            print(line)
+    return 1 if bug else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
