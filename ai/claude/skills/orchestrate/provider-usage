@@ -49,8 +49,8 @@ HOME = os.path.expanduser("~")
 T3_DIR = os.path.join(HOME, ".t3", "userdata")
 USER_AGENT = "provider-usage/1.0"
 HTTP_TIMEOUT = 8
-CODEX_TIMEOUT = 10
-AGY_TIMEOUT = 20
+CODEX_TIMEOUT = 8
+AGY_TIMEOUT = 10
 STALE = "stale login (open that provider once to refresh)"
 CACHE_FILE = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "provider-usage", "last.json")
