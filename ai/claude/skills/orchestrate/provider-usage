@@ -18,13 +18,20 @@ Tokens are read only in memory (Claude) or by the providers' own CLIs. They are 
 logged, written out, or put on a command line. An expired token or a 401 is reported as a stale
 login instead of being refreshed, because refreshing could sign the real CLI out.
 
+After each live read the figures alone (percentages, reset times, read time; no tokens or
+account details) are saved per provider to $XDG_CACHE_HOME/provider-usage/last.json (default
+~/.cache, mode 600). When a provider can't be read live, its last saved figures are shown as
+`cached <age>` instead. A window whose reset time has passed shows as 0 % with "reset since".
+
 Exit status is 0 even when a provider can't be read; non-zero means a bug in this script.
 """
 
 import argparse
 import base64
 import concurrent.futures
+import copy
 import datetime as dt
+import fcntl
 import glob
 import json
 import os
@@ -45,6 +52,8 @@ HTTP_TIMEOUT = 8
 CODEX_TIMEOUT = 10
 AGY_TIMEOUT = 20
 STALE = "stale login (open that provider once to refresh)"
+CACHE_FILE = os.path.join(
+    os.environ.get("XDG_CACHE_HOME") or os.path.join(HOME, ".cache"), "provider-usage", "last.json")
 
 # Thresholds from the orchestrate skill's routing rules; shown as a hint only.
 TIGHT_5H = 85
@@ -283,13 +292,7 @@ def codex_log(codex_home):
         rl, ts = last_rate_limits(path)
         if rl:
             ts = ts or os.stat(path).st_mtime
-            wins = codex_windows(rl, "used_percent", "resets_at", "window_minutes")
-            note = None
-            for w in wins.values():
-                if w["resets_at"] and w["resets_at"] <= now_ts():
-                    w["used_percent"] = 0.0  # window reset since; no Codex reply here since then
-                    note = "a window reset since the log record"
-            return wins, ts, note
+            return codex_windows(rl, "used_percent", "resets_at", "window_minutes"), ts
     raise Unavailable("no rate_limits record in Codex session logs")
 
 
@@ -305,13 +308,11 @@ def read_codex(config):
             live_err = str(e)
     else:
         live_err = "access token expired, not refreshing"
-    wins, ts, note = codex_log(codex_home)
-    age = now_ts() - ts
-    out = {**wins, "source": f"log {fmt_span(age)} old", "age_seconds": int(age)}
-    notes = [n for n in (note, f"live read skipped: {live_err}" if live_err else None) if n]
-    if notes:
-        out["note"] = "; ".join(notes)
-    return out
+    try:
+        wins, ts = codex_log(codex_home)
+    except Unavailable as e:
+        raise Unavailable(f"{live_err}; {e}")
+    return {**wins, "source": "log", "read_at": ts, "note": f"live read skipped: {live_err}"}
 
 
 # ---------------------------------------------------------------- Antigravity
@@ -382,37 +383,124 @@ def read_antigravity(config):
     return out
 
 
+# ---------------------------------------------------------------- cache
+
+
+def load_cache():
+    try:
+        with open(CACHE_FILE) as f:
+            data = json.load(f)
+        return data.get("providers") or {} if data.get("version") == 1 else {}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def save_cache(updates):
+    """Merge {instance: figures} into the cache file. Figures only: no tokens, no identifiers."""
+    if not updates:
+        return
+    try:
+        cache_dir = os.path.dirname(CACHE_FILE)
+        os.makedirs(cache_dir, mode=0o700, exist_ok=True)
+        lock_fd = os.open(os.path.join(cache_dir, ".lock"), os.O_CREAT | os.O_RDWR, 0o600)
+        with os.fdopen(lock_fd) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            providers = load_cache()
+            providers.update(updates)
+            fd, tmp = tempfile.mkstemp(dir=cache_dir, prefix=".last-")  # created mode 600
+            with os.fdopen(fd, "w") as f:
+                json.dump({"version": 1, "providers": providers}, f, indent=1)
+            os.replace(tmp, CACHE_FILE)
+    except OSError as e:
+        print(f"provider-usage: could not save cache: {e}", file=sys.stderr)
+
+
+def cache_figures(driver, result):
+    """What gets cached for one provider: window percentages, reset times, read time."""
+    out = {"driver": driver, "read_at": result["read_at"]}
+    for key in ("five_hour", "weekly"):
+        w = result.get(key)
+        if w:
+            out[key] = {"used_percent": w["used_percent"], "resets_at": w["resets_at"]}
+    return out
+
+
+def from_cache(cached):
+    out = {"source": "cached", "read_at": float(cached["read_at"])}
+    for key in ("five_hour", "weekly"):
+        w = cached.get(key)
+        if w:
+            out[key] = window(w.get("used_percent"), w.get("resets_at"))
+    return out
+
+
 # ---------------------------------------------------------------- main
 
 READERS = {"claudeAgent": read_claude, "codex": read_codex, "antigravity": read_antigravity}
 
 
-def read_one(name, driver, config):
-    entry = {"name": name, "driver": driver}
-    reader = READERS.get(driver)
-    if reader is None:
-        return {**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}, False
-    try:
-        result = reader(config)
-    except Unavailable as e:
-        status = "stale_login" if str(e) == STALE else "unavailable"
-        return {**entry, "status": status, "note": str(e)}, False
-    except (OSError, ValueError, subprocess.SubprocessError) as e:
-        return {**entry, "status": "unavailable", "note": f"{type(e).__name__}: {e}"[:160]}, False
-    except Exception as e:  # a bug here; report it and exit non-zero at the end
-        return {**entry, "status": "error", "note": f"{type(e).__name__}: {e}"[:160]}, True
-    t = now_ts()
+def iso(ts):
+    return dt.datetime.fromtimestamp(ts, dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def finish(entry, status, result, t):
+    """Add reset countdowns, zero windows that have reset since the read, flag tight ones."""
     tight = []
     for key, limit, label in (("five_hour", TIGHT_5H, "5h"), ("weekly", TIGHT_WEEK, "week")):
         w = result.get(key)
-        if w:
-            w["resets_in"] = fmt_span(w["resets_at"] - t) if w["resets_at"] else None
-            if w["resets_at"]:
-                w["resets_at"] = dt.datetime.fromtimestamp(
-                    w["resets_at"], dt.timezone.utc).isoformat(timespec="seconds")
-            if w["used_percent"] is not None and w["used_percent"] >= limit:
-                tight.append(label)
-    return {**entry, "status": "ok", **result, "tight": tight}, False
+        if not w:
+            continue
+        reset = w["resets_at"]
+        if reset and reset <= t and result["source"] != "live":
+            w["used_percent"] = 0.0
+            w["reset_since"] = True
+            w["resets_in"] = "reset since"
+        else:
+            w["resets_in"] = fmt_span(reset - t) if reset else None
+        w["resets_at"] = iso(reset) if reset else None
+        if w["used_percent"] is not None and w["used_percent"] >= limit:
+            tight.append(label)
+    read_at = result.pop("read_at")
+    return {**entry, "status": status, **result, "read_at": iso(read_at),
+            "age_seconds": int(max(0, t - read_at)), "tight": tight}
+
+
+def read_one(name, driver, config, cache):
+    """-> (row, figures to cache or None, bug?)"""
+    entry = {"name": name, "driver": driver}
+    reader = READERS.get(driver)
+    if reader is None:
+        return {**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}, None, False
+    bug, failure, result = False, None, None
+    try:
+        result = reader(config)
+    except Unavailable as e:
+        failure = ("stale_login" if str(e) == STALE else "unavailable", str(e))
+    except (OSError, ValueError, subprocess.SubprocessError) as e:
+        failure = ("unavailable", f"{type(e).__name__}: {e}"[:160])
+    except Exception as e:  # a bug here; report it and exit non-zero at the end
+        failure, bug = ("error", f"{type(e).__name__}: {e}"[:160]), True
+    t = now_ts()
+    cached = cache.get(name)
+    if cached and cached.get("driver") != driver:
+        cached = None
+    save = None
+    if result is not None and result["source"] == "live":
+        result["read_at"] = t
+        save = cache_figures(driver, result)
+        result = copy.deepcopy(result)
+    elif result is not None and cached and cached["read_at"] > result["read_at"]:
+        note = result.get("note")
+        result = from_cache(cached)  # an earlier live read is newer than this log record
+        if note:
+            result["note"] = note
+    elif result is None:
+        status, note = failure
+        if not cached:
+            return {**entry, "status": status, "note": note}, None, bug
+        result = from_cache(cached)
+        result["note"] = note
+    return finish(entry, "ok", result, t), save, bug
 
 
 def fmt_pct(w):
@@ -421,37 +509,55 @@ def fmt_pct(w):
     return f"{round(w['used_percent'])}%"
 
 
+def fmt_source(r):
+    if r["source"] == "live":
+        return "live"
+    age = fmt_span(r["age_seconds"]) if r["age_seconds"] >= 60 else "<1m"
+    return f"log {age} old" if r["source"] == "log" else f"cached {age}"
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--json", action="store_true", help="print JSON instead of a table")
     args = ap.parse_args()
 
     instances = provider_instances()
+    cache = load_cache()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(instances))) as pool:
-        results = list(pool.map(lambda i: read_one(*i), instances))
-    rows = [r for r, _ in results]
-    bug = any(b for _, b in results)
+        results = list(pool.map(lambda i: read_one(*i, cache), instances))
+    rows = [r for r, _, _ in results]
+    save_cache({r["name"]: s for r, s, _ in results if s})
+    bug = any(b for _, _, b in results)
 
     if args.json:
-        checked = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
-        json.dump({"checked_at": checked, "thresholds": {"five_hour": TIGHT_5H,
+        json.dump({"checked_at": iso(now_ts()), "thresholds": {"five_hour": TIGHT_5H,
                    "weekly": TIGHT_WEEK}, "providers": rows}, sys.stdout, indent=2)
         print()
-    else:
-        width = max([len("provider")] + [len(r["name"]) for r in rows])
-        print(f"{'provider':<{width}}  {'5h':>4} {'resets':>6}  {'week':>4} {'resets':>6}  source")
-        for r in rows:
-            if r["status"] != "ok":
-                print(f"{r['name']:<{width}}  {r['status']}: {r.get('note', '')}")
-                continue
-            five, week = r.get("five_hour"), r.get("weekly")
-            line = (f"{r['name']:<{width}}  {fmt_pct(five):>4} {(five or {}).get('resets_in') or '?':>6}"
-                    f"  {fmt_pct(week):>4} {(week or {}).get('resets_in') or '?':>6}  {r['source']}")
-            if r.get("tight"):
-                line += "  [tight: " + ", ".join(r["tight"]) + "]"
-            if r.get("note"):
-                line += f"  ({r['note']})"
-            print(line)
+        return 1 if bug else 0
+
+    table = [("provider", "5h", "resets", "week", "resets", "source", "")]
+    for r in rows:
+        if r["status"] != "ok":
+            table.append((r["name"], f"{r['status']}: {r.get('note', '')}"))
+            continue
+        five, week = r.get("five_hour") or {}, r.get("weekly") or {}
+        extra = []
+        if r.get("tight"):
+            extra.append("[tight: " + ", ".join(r["tight"]) + "]")
+        if r.get("note"):
+            extra.append(f"({r['note']})")
+        table.append((r["name"], fmt_pct(five), five.get("resets_in") or "?", fmt_pct(week),
+                      week.get("resets_in") or "?", fmt_source(r), "  ".join(extra)))
+    full = [row for row in table if len(row) > 2]
+    widths = [max(len(row[i]) for row in full) for i in range(6)]
+    widths[0] = max(len(row[0]) for row in table)
+    for row in table:
+        if len(row) == 2:
+            print(f"{row[0]:<{widths[0]}}  {row[1]}")
+            continue
+        cells = [f"{row[0]:<{widths[0]}}", f"{row[1]:>{widths[1]}}", f"{row[2]:>{widths[2]}}",
+                 f"{row[3]:>{widths[3]}}", f"{row[4]:>{widths[4]}}", f"{row[5]:<{widths[5]}}"]
+        print(("  ".join(cells) + "  " + row[6]).rstrip())
     return 1 if bug else 0
 
 
