@@ -41,7 +41,10 @@ an eye on usage limits so work doesn't stall when one fills up.
 `~/.claude/skills/orchestrate/provider-usage`; `--json` for scripts). It prints one line per
 provider: 5-hour %, time to its reset, weekly %, time to its reset, and how fresh the figure is
 (`live`, or the age of Codex's log). Note the figures in the ledger with the hand-off. A provider
-it can't read shows why (e.g. a stale login); treat that one as unknown, not as empty.
+it can't read live shows its last live figures as `cached <age>` (JSON: `source: "cached"`,
+`read_at`) with the reason; a window that has reset since shows 0 % "reset since". Treat cached
+figures as a floor: usage may have grown since, so be more careful the older they are. With no
+cached figures it shows only the reason; treat that provider as unknown, not as empty.
 
 **Task type first.** From a side-by-side comparison of the same task:
 - Claude (`to-claude`, `to-claude-2`): the most robust work with the strongest tests, and used
