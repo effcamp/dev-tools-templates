@@ -381,7 +381,7 @@ def read_antigravity(config):
     out = {**main, "source": "live"}
     others = {k: v for k, v in groups.items() if v is not main}
     if others:
-        out["other_groups"] = others
+        out["groups"] = others  # e.g. "3p": the Claude/GPT pool, shown as its own row
     return out
 
 
@@ -417,22 +417,32 @@ def save_cache(updates):
         print(f"provider-usage: could not save cache: {e}", file=sys.stderr)
 
 
+def window_figures(src, restore=False):
+    out = {}
+    for key in ("five_hour", "weekly"):
+        w = src.get(key)
+        if w:
+            out[key] = (window(w.get("used_percent"), w.get("resets_at")) if restore else
+                        {"used_percent": w["used_percent"], "resets_at": w["resets_at"]})
+    return out
+
+
 def cache_figures(driver, result):
     """What gets cached for one provider: window percentages, reset times, read time."""
-    out = {"driver": driver, "read_at": result["read_at"]}
-    for key in ("five_hour", "weekly"):
-        w = result.get(key)
-        if w:
-            out[key] = {"used_percent": w["used_percent"], "resets_at": w["resets_at"]}
+    out = {"driver": driver, "read_at": result["read_at"], **window_figures(result)}
+    groups = {g: window_figures(w) for g, w in (result.get("groups") or {}).items()}
+    if groups:
+        out["groups"] = groups
     return out
 
 
 def from_cache(cached):
-    out = {"source": "cached", "read_at": float(cached["read_at"])}
-    for key in ("five_hour", "weekly"):
-        w = cached.get(key)
-        if w:
-            out[key] = window(w.get("used_percent"), w.get("resets_at"))
+    out = {"source": "cached", "read_at": float(cached["read_at"]),
+           **window_figures(cached, restore=True)}
+    groups = {g: window_figures(w, restore=True) for g, w in (cached.get("groups") or {}).items()
+              if isinstance(w, dict)}
+    if groups:
+        out["groups"] = groups
     return out
 
 
@@ -467,6 +477,21 @@ def finish(entry, status, result, t):
             "age_seconds": int(max(0, t - read_at)), "tight": tight}
 
 
+GROUP_LABELS = {("antigravity", "3p"): "antigravity (Claude/GPT)"}
+
+
+def rows_for(entry, result, t):
+    """One row for the provider, plus one per extra quota pool (e.g. antigravity-3p)."""
+    groups = result.pop("groups", None) or {}
+    common = {k: v for k, v in result.items() if k not in ("five_hour", "weekly")}
+    rows = [finish(entry, "ok", result, t)]
+    for g, wins in groups.items():
+        sub = {"name": f"{entry['name']}-{g}", "driver": entry["driver"],
+               "label": GROUP_LABELS.get((entry["driver"], g), f"{entry['name']} ({g})")}
+        rows.append(finish(sub, "ok", {**copy.deepcopy(wins), **common}, t))
+    return rows
+
+
 def usable_cache(cache, name, driver):
     cached = cache.get(name)
     if not isinstance(cached, dict) or cached.get("driver") != driver or "read_at" not in cached:
@@ -475,15 +500,15 @@ def usable_cache(cache, name, driver):
 
 
 def read_one(name, driver, config, cache, max_age=0):
-    """-> (row, figures to cache or None, bug?)"""
+    """-> ([rows], figures to cache or None, bug?)"""
     entry = {"name": name, "driver": driver}
     reader = READERS.get(driver)
     if reader is None:
-        return {**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}, None, False
+        return [{**entry, "status": "unsupported", "note": f"no reader for driver {driver}"}], None, False
     cached = usable_cache(cache, name, driver)
     t = now_ts()
     if cached and 0 <= t - cached["read_at"] < max_age:
-        return finish(entry, "ok", {**from_cache(cached), "reused": True}, t), None, False
+        return rows_for(entry, {**from_cache(cached), "reused": True}, t), None, False
     bug, failure, result = False, None, None
     try:
         result = reader(config)
@@ -507,9 +532,9 @@ def read_one(name, driver, config, cache, max_age=0):
     elif result is None:
         status, note = failure
         if not cached:
-            return {**entry, "status": status, "note": note}, None, bug
+            return [{**entry, "status": status, "note": note}], None, bug
         result = {**from_cache(cached), "reused": False, "note": note}
-    return finish(entry, "ok", result, t), save, bug
+    return rows_for(entry, result, t), save, bug
 
 
 def fmt_pct(w):
@@ -538,8 +563,8 @@ def main():
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(instances))) as pool:
         max_age = 0 if args.fresh else max(0.0, args.max_age)
         results = list(pool.map(lambda i: read_one(*i, cache, max_age), instances))
-    rows = [r for r, _, _ in results]
-    save_cache({r["name"]: s for r, s, _ in results if s})
+    rows = [row for r, _, _ in results for row in r]
+    save_cache({inst[0]: s for inst, (_, s, _) in zip(instances, results) if s})
     bug = any(b for _, _, b in results)
 
     if args.json:
