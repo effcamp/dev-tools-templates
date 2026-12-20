@@ -32,6 +32,44 @@ judgment, and the user's instructions win.
 - Several independent tasks can run at once. Tasks that touch the same files go one after another.
 - Always give the user each thread's `link` when you start it and when it reports back.
 
+## Choosing a provider
+
+Unless the user named a model or account, you pick which provider gets each task, and you keep
+an eye on usage limits so work doesn't stall when one fills up.
+
+**Check the limits before each hand-off.** Run `provider-usage` (next to this file, so
+`~/.claude/skills/orchestrate/provider-usage`; `--json` for scripts). It prints one line per
+provider: 5-hour %, time to its reset, weekly %, time to its reset, and how fresh the figure is
+(`live`, or the age of Codex's log). Note the figures in the ledger with the hand-off. A provider
+it can't read shows why (e.g. a stale login); treat that one as unknown, not as empty.
+
+**Task type first.** From a side-by-side comparison of the same task:
+- Claude (`to-claude`, `to-claude-2`): the most robust work with the strongest tests, and used
+  the smallest share of its allowance. Give it safety-critical or subtle work: security, data
+  migrations, concurrency, anything where a missed edge case is expensive.
+- Codex (`to-codex`): fastest and leanest, but missed a robustness trap and tends to end its turn
+  before CI finishes. Give it well-specified, mechanical work, have its result reviewed, and check
+  that CI really finished.
+- Gemini (`to-gemini`): careful and mostly correct (one real bug), on a quota separate from the
+  others. Good for parallel lanes, second opinions and reviews, and as spare capacity.
+
+**Then headroom.**
+- Skip a provider above about 85 % of its 5-hour window or 90 % of its weekly, unless that window
+  resets before the task would finish. A weekly cap costs days, a 5-hour cap costs hours, so guard
+  the weekly figure harder.
+- Keep the account this thread runs on for orchestration and reviews when its weekly is tight;
+  send the work to the other providers.
+- Between the two Claude accounts, prefer the one with more weekly headroom.
+
+**When things change.**
+- If a worker hits its limit mid-task, move the task to the next best provider (with what the
+  first one finished) and tell the user in one line.
+- Tell the user in one line whenever routing departs from what they'd expect, e.g. "Codex is at
+  92 % of its 5-hour window, so this goes to Gemini."
+- Ask the user only when every suitable provider is tight.
+- Don't switch models silently when the user named one: if that provider is tight, say so and
+  ask.
+
 ## Queuing several tasks in one thread
 
 To run a list of tasks one after another in a single worker thread, launch it with the first task,
