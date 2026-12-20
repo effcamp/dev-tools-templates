@@ -40,7 +40,10 @@ an eye on usage limits so work doesn't stall when one fills up.
 **Check the limits before each hand-off.** Run `provider-usage` (next to this file, so
 `~/.claude/skills/orchestrate/provider-usage`; `--json` for scripts). It prints one line per
 provider: 5-hour %, time to its reset, weekly %, time to its reset, and how fresh the figure is
-(`live`, or the age of Codex's log). Note the figures in the ledger with the hand-off. A provider
+(`live`, or the age of Codex's log). Note the figures in the ledger with the hand-off. Call it
+freely: figures read live in the last 60 s are reused (`cached 40s`, no note; JSON
+`reused: true`) instead of querying the providers again, whose usage endpoints rate-limit. Use
+`--fresh` only when a decision depends on a figure being exact. A provider
 it can't read live shows its last live figures as `cached <age>` (JSON: `source: "cached"`,
 `read_at`) with the reason; a window that has reset since shows 0 % "reset since". Treat cached
 figures as a floor: usage may have grown since, so be more careful the older they are. With no
