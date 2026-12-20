@@ -102,6 +102,13 @@ When two lanes run in parallel, anything numbered in sequence (decision records,
 changelog entries) can collide, including numbers held by **open PRs** that main doesn't show yet.
 Tell workers to check main and every open PR before they pick a number.
 
+**Clean up finished worktrees.** Every worktree builds its own copy of the project (a Rust
+`target/` folder is often 10-20 GB), and worktrees T3 makes for threads stay on disk after the
+work is done. Once a worker's PR is merged or closed, and nothing is using the worktree (no process
+running in it, nothing written to it in the last hour), delete its build output, or remove the
+worktree once its branch is merged. Check the disk now and then during a long run (`df -h`). Ask
+the user first, because those worktrees sit outside the project folder.
+
 ## A ledger file, so nothing depends on this thread's memory
 
 Keep a short markdown ledger the moment there's more than one task in flight. Long threads get
