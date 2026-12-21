@@ -28,6 +28,11 @@ judgment, and the user's instructions win.
   on its own. Use `isolation: "worktree"` when it changes code alongside other work.
 - `t3_thread_launch` with `notifyOnCompletion: true` when the user wants a thread they can open and
   talk to themselves (give it a worktree for code changes).
+- **Reuse worktrees, don't keep making them.** Every new one downloads and builds everything again,
+  and that wears out the SSD. If the project has fixed slots (its AGENTS.md or CLAUDE.md says so,
+  usually with `scripts/worktree.sh take`), give each lane one slot and keep it there from task to
+  task: `workspaceStrategy: { type: "existing_worktree", worktreePath: "<the slot>" }`, never
+  `type: "worktree"` or `isolation: "worktree"`. Without slots, keep a lane in the worktree it has.
 - A particular model or account: the `to-codex`, `to-claude`, `to-claude-2` and `to-gemini` skills.
 - Several independent tasks can run at once. Tasks that touch the same files go one after another.
 - Always give the user each thread's `link` when you start it and when it reports back.

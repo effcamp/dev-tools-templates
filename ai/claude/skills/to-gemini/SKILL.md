@@ -21,6 +21,10 @@ accounts and Codex.
      only has `CLAUDE.md`, tell the thread in the message to read and follow it first.
    - Code changes in a git project: `workspaceStrategy: { type: "worktree", baseRef: "origin/<default branch>", startFromOrigin: true }`
      unless the user names a base or it builds on unpushed local work.
+   - If the project has fixed worktree slots (its AGENTS.md or CLAUDE.md says so, usually with
+     `scripts/worktree.sh take`), take a slot and pass
+     `workspaceStrategy: { type: "existing_worktree", worktreePath: "<the slot>" }` instead. Never make
+     a new worktree there: each one writes a full build to the SSD again.
    - `notifyOnCompletion: true` when you need to act on the result (e.g. you are orchestrating).
 2. Give the user the thread's `link`. Don't poll it; a notification or the user brings you back.
 
