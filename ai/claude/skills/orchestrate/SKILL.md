@@ -109,12 +109,24 @@ When two lanes run in parallel, anything numbered in sequence (decision records,
 changelog entries) can collide, including numbers held by **open PRs** that main doesn't show yet.
 Tell workers to check main and every open PR before they pick a number.
 
-**Clean up finished worktrees.** Every worktree builds its own copy of the project (a Rust
-`target/` folder is often 10-20 GB), and worktrees T3 makes for threads stay on disk after the
-work is done. Once a worker's PR is merged or closed, and nothing is using the worktree (no process
-running in it, nothing written to it in the last hour), delete its build output, or remove the
-worktree once its branch is merged. Check the disk now and then during a long run (`df -h`). Ask
-the user first, because those worktrees sit outside the project folder.
+**Clean up a worker's worktree each time its PR merges.** Every worktree builds its own copy of the
+project (a Rust `target/` folder is often 10-20 GB), and worktrees T3 makes for threads stay on disk
+after the work is done. They are yours to clean up, since nobody else will. If the project has fixed
+slots, give the slot back instead of deleting it. Otherwise remove the worktree without asking (the user
+agreed to this, also for worktrees outside the project folder), once all of this is true at that moment:
+
+1. The PR is merged, and the worktree's `HEAD` is the PR's `headRefOid`
+   (`gh pr view <n> --json state,headRefOid`). After a squash merge `git branch --merged` can't tell.
+2. `git status --porcelain` is empty. Look at the ignored files too (`git status --porcelain --ignored`):
+   caches, builds and generated env files may go; anything else someone might miss is a reason to
+   leave it.
+3. No process, running thread or queued task is using it.
+
+Use the project's own clean-up command if it has one (its AGENTS.md or CLAUDE.md says so); it may also
+free ports and containers. Otherwise `git worktree remove <path>`, then `git branch -D <branch>`. Never
+`--force`. Leave anything else (a PR closed without merging, no PR, extra commits, changed files, a
+worktree your workers didn't make, or you can't tell) and list it for the user with the reason. Check
+the disk now and then during a long run (`df -h`).
 
 ## A ledger file, so nothing depends on this thread's memory
 
