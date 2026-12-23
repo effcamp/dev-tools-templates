@@ -72,7 +72,16 @@ ln -s ../../claude/skills/<name> ai/agents/skills/<name>
 ./install.sh
 ```
 
+The two larger ones:
+
+- `local-workshop`: a repo that stays on one machine, for several agents at once: a task board, a gate that tests before `main`
+  moves, and a release with a way back. The scripts are in its `files/` folder, with their tests:
+  `cd ai/claude/skills/local-workshop/files && python3 -B -m unittest discover -s workshop -t .`
+- `game-modding`: how to mod a single-player game and let robots test it in the real game.
+
 ## Start a new project
+
+For a repo on GitHub. For one that never leaves your machine, ask an agent to use the `local-workshop` skill instead.
 
 ```bash
 copier copy gh:effcamp/dev-tools-templates my-project
