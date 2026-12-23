@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""The one command of this project. Its own commands can be added here, beside those of the workshop."""
+import argparse
+import sys
+
+from workshop import project
+from workshop.common import Problem, part
+
+
+def setup(_):
+    for name in ("board", "gate"):
+        if part(name):
+            part(name).setup()
+
+
+def main():
+    if sys.argv[1:2] == ["backlog"] and part("board"):  # everything after it belongs to that program
+        return part("board").backlog(sys.argv[2:])
+    p = argparse.ArgumentParser(prog=project.COMMAND, description=__doc__)
+    sub = p.add_subparsers(title="commands", required=True)
+    sub.add_parser("setup", help="make the board and guard main; again does no harm").set_defaults(run=setup)
+    for name in ("gate", "board", "release"):  # a part that was not taken over is simply not there
+        if part(name):
+            part(name).add_commands(sub)
+    args = p.parse_args()
+    return args.run(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Problem as problem:
+        sys.exit(str(problem))
