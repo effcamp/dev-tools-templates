@@ -83,6 +83,37 @@ cached figures it shows only the reason; treat that provider as unknown, not as 
 - Don't switch models silently when the user named one: if that provider is tight, say so and
   ask.
 
+## Check on the workers every hour
+
+Workers stall without a sound: they stop at a question, end their turn before CI is done, or finish a
+queued task that notifies nobody. So keep one hourly check running for as long as any worker is.
+This is part of orchestrating; don't wait for the user to ask for it.
+
+- **Set it up with the first hand-off.** Look in `list_scheduled_tasks` first: if this thread already
+  has a check, turn it on again (`scheduledTaskId`, `enabled: true`). Otherwise create one with
+  `schedule_task`: `schedule: { type: "interval", everyMs: 3600000 }`, `bindToCurrentThread: true`.
+  One per orchestrator, never one per worker. Write its id in the ledger and tell the user in one line.
+- **Pause it when nothing is running** (`enabled: false`), and turn it on again with the next hand-off.
+  Every check costs usage. If the work starts later, have a `once` task start the work and turn the
+  check on.
+- **It adds to `notifyOnCompletion` and PR watches, it doesn't replace them.** Don't poll in between.
+- **Its prompt must stand alone**, because this thread may be compacted by then. Say that it is an
+  automatic message and not the user, where the ledger is, what to do for each worker, the order of
+  what is queued, and what not to start or touch. When the plan changes, update the prompt too.
+
+Each check:
+
+1. Read the ledger, then the state and last message of each worker in it. "Completed" often only
+   means that its turn ended, so look at the PR as well.
+2. Stuck or stopped too early: send one short message that gets it going. Waiting for an answer:
+   decide it if it's routine; if it's really the user's choice, hold only that part and let the rest go on.
+3. PR ready: merge it if the user or the project lets you, once every check is green. Then do the
+   clean-up below, and start what is next in the queue.
+4. Update the ledger. If nothing changed, answer in one line.
+
+A check is never a yes from the user: it doesn't approve anything or start work they haven't agreed to.
+After a night of work, end with a short summary: what landed, what you decided, what waits for them.
+
 ## Queuing several tasks in one thread
 
 To run a list of tasks one after another in a single worker thread, launch it with the first task,
@@ -98,9 +129,7 @@ next queued task starts the moment the previous turn ends, which has three conse
   check the dependency first and stop if it isn't met, and check the thread yourself once the
   dependency lands: the early-stopped task won't restart by itself.
 - **`notifyOnCompletion` only wakes you for the thread's first run.** The queued runs end silently.
-  Watch for their results yourself: for example a Monitor that polls the repo's PRs and prints each
-  one that opens, merges or closes (re-arm it when it expires), or read the thread when the user
-  asks.
+  The hourly check catches their results; when an hour is too long to wait, watch the PR.
 - **With `freshContext`, every queued message must stand alone**: the task plus all the rules,
   because the worker no longer sees the earlier messages. Queued messages can still be edited
   (`t3_queue`) until they start, so a lesson from task 1 can be added to the rest.
@@ -149,6 +178,7 @@ If this conversation is long, answers are getting vaguer, or it was compacted mo
 bring the ledger up to date and suggest the user start a fresh thread with
 "use the orchestrate skill and resume `.orchestrator/<topic>.md`". To resume: read the ledger, check
 on the threads it lists (`t3_thread_read`, final messages only), fix anything stale, then carry on.
+The old thread's hourly check still posts there: delete it and set up one here.
 
 ## With the user
 
