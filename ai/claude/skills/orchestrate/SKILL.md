@@ -159,14 +159,19 @@ the disk now and then during a long run (`df -h`).
 
 ## A ledger file, so nothing depends on this thread's memory
 
-Keep a short markdown ledger the moment there's more than one task in flight. Long threads get
+Keep a short markdown ledger from the first hand-off (the hourly check reads it). Long threads get
 compacted and details fade; the ledger is what you (or a new orchestrator) trust.
 
 - Where: `.orchestrator/<short-topic>.md` in the project root. Keep it out of git with
   `.git/info/exclude` unless the user wants it committed. Outside a project, the working folder.
 - What: the goal, decisions made (with the reason, one line each), active threads (link, model,
   task, status), done (one line each, with PR/commit), next up, open questions for the user.
-- How: update it after each hand-off and each report. Edit the line that changed; don't rewrite
+- What the user said that still holds, close to their own words and with the date: standing permissions
+  ("always fine to …"), things never to do or offer again, what may start only on their word. These
+  are the first things a compaction blurs, and the costliest to get wrong.
+- Longer task texts go in their own file next to it (`brief-<topic>.md`). The worker is told to read
+  that file, and the text stays out of this thread.
+- How: update it after each hand-off, each report and each decision by the user. Edit the line that changed; don't rewrite
   the whole file, which tends to lose things. Prune finished detail to one line.
 - Re-read it after a compaction, after a break, or when you're unsure what's going on.
 - If the project tracks work in GitHub issues (or another tracker such as beads), that stays the
