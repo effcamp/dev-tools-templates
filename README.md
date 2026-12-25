@@ -72,7 +72,7 @@ ln -s ../../claude/skills/<name> ai/agents/skills/<name>
 ./install.sh
 ```
 
-The two larger ones:
+Worth knowing about:
 
 - `local-workshop`: a repo that stays on one machine, for several agents at once: a task board, a gate that tests before `main`
   moves, and a release with a way back. The scripts are in its `files/` folder, with their tests:
