@@ -77,6 +77,8 @@ The two larger ones:
 - `local-workshop`: a repo that stays on one machine, for several agents at once: a task board, a gate that tests before `main`
   moves, and a release with a way back. The scripts are in its `files/` folder, with their tests:
   `cd ai/claude/skills/local-workshop/files && python3 -B -m unittest discover -s workshop -t .`
+- `ping-me`: a message on your phone when the work is done or an agent needs you. It needs a `notify "title" "text"`
+  command on the machine, which is yours to provide (e.g. a small script around [ntfy](https://ntfy.sh)).
 - `game-modding`: how to mod a single-player game and let robots test it in the real game.
 
 ## Start a new project

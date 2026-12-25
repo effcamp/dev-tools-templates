@@ -29,12 +29,10 @@ A project's own AGENTS.md / CLAUDE.md adds to these and wins where they disagree
   command to run instead of working around it.
 
 ## Messages to my phone
-- Where the `notify` command exists, `notify "title" "text"` reaches my phone. Send one when I asked to be told, when
-  a task I gave you took more than about 15 minutes and is finished, or when you're stuck on something only I can do
-  and I'm not in the chat. `-p high` when you need me, `-u <link>` for what a tap should open (thread, PR).
-- One message per task, with the result in it ("Import fixed, PR ready"). No progress reports, no private details.
-- Only the agent I talk to sends it: not a subagent, and not a thread another agent started.
-- If it fails, carry on and say so in your reply.
+- You can ping my phone with `notify "title" "text"`, where that command exists. The `ping-me` skill says how.
+- Do it when I asked for it, when you need me for something (a question, an approval, a sign-in) after working on your
+  own for more than about 5 minutes, and when a task that took more than about 15 minutes is finished.
+- Only the agent I talk to does this: not a subagent, and not a thread another agent started.
 
 ## Commands you give me
 - Use bash. My shell is zsh without interactive comments, so don't put `# comments`
