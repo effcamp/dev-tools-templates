@@ -28,6 +28,14 @@ A project's own AGENTS.md / CLAUDE.md adds to these and wins where they disagree
 - Agents don't have passwordless sudo. When something needs root, give me the exact
   command to run instead of working around it.
 
+## Messages to my phone
+- Where the `notify` command exists, `notify "title" "text"` reaches my phone. Send one when I asked to be told, when
+  a task I gave you took more than about 15 minutes and is finished, or when you're stuck on something only I can do
+  and I'm not in the chat. `-p high` when you need me, `-u <link>` for what a tap should open (thread, PR).
+- One message per task, with the result in it ("Import fixed, PR ready"). No progress reports, no private details.
+- Only the agent I talk to sends it: not a subagent, and not a thread another agent started.
+- If it fails, carry on and say so in your reply.
+
 ## Commands you give me
 - Use bash. My shell is zsh without interactive comments, so don't put `# comments`
   inside command blocks meant for pasting; explain outside the block.
