@@ -80,6 +80,8 @@ Worth knowing about:
 - `ping-me`: a message on your phone when the work is done or an agent needs you. It needs a `notify "title" "text"`
   command on the machine, which is yours to provide (e.g. a small script around [ntfy](https://ntfy.sh)).
 - `game-modding`: how to mod a single-player game and let robots test it in the real game.
+- `ci-fast-again`: slow CI and deploys on your own runners made fast again: what to measure, in which order to fix it, and a
+  script for the numbers (`ci-metrics.py`, no dependencies).
 
 ## Start a new project
 
