@@ -97,9 +97,8 @@ This is part of orchestrating; don't wait for the user to ask for it.
   Every check costs usage. If the work starts later, have a `once` task start the work and turn the
   check on.
 - **It adds to `notifyOnCompletion` and PR watches, it doesn't replace them.** Don't poll in between.
-- **Its prompt must stand alone**, because this thread may be compacted by then. Say that it is an
-  automatic message and not the user, where the ledger is, what to do for each worker, the order of
-  what is queued, and what not to start or touch. When the plan changes, update the prompt too.
+- **Its prompt is short:** an automatic message, not the user; follow the ledger; do what is below. Every
+  other rule goes in the ledger: one that stands in the prompt as well is out of date within days.
 
 Each check:
 
@@ -157,36 +156,64 @@ free ports and containers. Otherwise `git worktree remove <path>`, then `git bra
 worktree your workers didn't make, or you can't tell) and list it for the user with the reason. Check
 the disk now and then during a long run (`df -h`).
 
-## A ledger file, so nothing depends on this thread's memory
+## Two files, so nothing depends on this thread's memory
 
-Keep a short markdown ledger from the first hand-off (the hourly check reads it). Long threads get
-compacted and details fade; the ledger is what you (or a new orchestrator) trust.
+Long threads get compacted and details fade, or stay and are no longer true. Two short files in
+`.orchestrator/` (kept out of git with `.git/info/exclude`) are what you, or a new orchestrator, trust.
+In one project a ledger grew to 100,000 words in two weeks and was hardly ever read whole again, and
+the user was asked the same thing five times although every summary had the answer. So a script,
+`~/.claude/skills/orchestrate/ledger`, holds both to 9,500 characters and has them read:
 
-- Where: `.orchestrator/<short-topic>.md` in the project root. Keep it out of git with
-  `.git/info/exclude` unless the user wants it committed. Outside a project, the working folder.
-- What: the goal, decisions made (with the reason, one line each), active threads (link, model,
-  task, status), done (one line each, with PR/commit), next up, open questions for the user.
-- What the user said that still holds, close to their own words and with the date: standing permissions
-  ("always fine to …"), things never to do or offer again, what may start only on their word. These
-  are the first things a compaction blurs, and the costliest to get wrong.
-- Longer task texts go in their own file next to it (`brief-<topic>.md`). The worker is told to read
-  that file, and the text stays out of this thread.
-- How: update it after each hand-off, each report and each decision by the user. Edit the line that changed; don't rewrite
-  the whole file, which tends to lose things. Prune finished detail to one line.
-- Re-read it after a compaction, after a break, or when you're unsure what's going on.
-- If the project tracks work in GitHub issues (or another tracker such as beads), that stays the
-  source of truth for tasks; the ledger just links to them and holds the orchestration state.
+- **`state.md`, the ledger: only what is true now.** Its parts are fixed: Lanes (link, task, branch, PR,
+  next step, who may merge) · Waits for the user · Owed to the user · Holds · Next · Addresses and traps.
+  Change the line that changed. What is finished leaves it the same hour, as one line in `log.md`,
+  which nobody has to read.
+- **`decisions.md`: what the user said that still holds, by topic**, as general rules ("anything that drops
+  out comes back"), not as answers to single cases. Also what they dropped, so nobody offers it again.
+  Their exact words with dates go in a file beside it. A new answer changes a line here at once.
+- **A hold needs `by:` (the user's words) and `until:`.** Nothing finished is held back without one.
+- **Before you ask the user anything:** `ledger ask "<question>"` shows the decisions. Read them broadly:
+  the answer to a similar case is the answer. Only if it is really new, note it with `--nearest` and
+  `--new`, then ask, once.
 
-## When the thread gets long
+Set it up with the first hand-off: write both files, `ledger claim`, and merge what `ledger hooks`
+prints into the project's `.claude/settings.local.json`. Then a hook puts both files into the context at
+each start and after each compaction, and another sends your turn back once when a file is too long, a
+hold has no owner, or a question wasn't checked. It does nothing in other threads.
 
-If this conversation is long, answers are getting vaguer, or it was compacted more than once,
-bring the ledger up to date and suggest the user start a fresh thread with
-"use the orchestrate skill and resume `.orchestrator/<topic>.md`". To resume: read the ledger, check
-on the threads it lists (`t3_thread_read`, final messages only), fix anything stale, then carry on.
-The old thread's hourly check still posts there: delete it and set up one here.
+Longer task texts go in their own file (`brief-<topic>.md`); the worker reads that, and the text stays
+out of this thread. If the project tracks work in issues, those stay the source of truth for tasks.
+
+## Handover to a fresh orchestrator
+
+About once a week, or after 40 compactions: `ledger due` says so, have the hourly check run it. Do it
+yourself at a quiet moment, with no merge on its way, and tell the user in one line. The old thread:
+
+1. Brings both files up to date against the repo and the workers, not from memory: every lane's state,
+   what waits for the user, what is owed to them. `ledger check` must be fine.
+2. Launches the new thread (`t3_thread_launch`, same project, in the project root, title "<project>
+   orchestrator", the model of this one): "Use the skill orchestrate, part Handover: you are the new
+   orchestrator of `<project folder>`. The old one is thread `<id>`."
+3. From then on starts, merges and answers nothing by itself. Late messages from workers it passes on.
+
+The new thread:
+
+1. `ledger claim`, then reads `state.md`, `decisions.md` and the project's AGENTS.md or CLAUDE.md, no more.
+   Not the archive, not the old transcript.
+2. Checks each line of the ledger against the repo, the PRs and the workers' last messages. What doesn't
+   fit: ask the old thread, once, all in one message.
+3. Writes its own thread id wherever workers are told to report (the workers' rules, briefs still in use),
+   and tells every running worker, and the orchestrators of other projects it deals with.
+4. Sets up its own hourly check, then has the old one's deleted. Starts its own watchers again.
+5. Tells the user in a few lines that it has taken over, what runs, and what waits for them. Then the old
+   thread is settled, not deleted: it stays readable.
 
 ## With the user
 
-Report briefly: what started, what finished, what needs their decision. Ask when a choice is
+They hear what is live, what is broken and what needs them, not each step. Workers report when they are
+done, stuck, or have something to show. Time estimates come from how long such work really took, or
+you give none.
+
+Report briefly: what finished, what needs their decision. Ask when a choice is
 genuinely theirs (scope, trade-offs, anything hard to undo); decide the routine things yourself and
 mention them.

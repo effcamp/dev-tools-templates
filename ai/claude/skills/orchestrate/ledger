@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+"""Keeps an orchestrator's two files short and has them read: the ledger (what is true now) and the user's decisions.
+
+Lives beside the skill `orchestrate`. Works on `.orchestrator/` in the project: `state.md` (the ledger), `decisions.md`
+(the user's standing decisions by topic), `orchestrator.json` (which thread is the orchestrator, since when).
+
+  ledger claim                       this thread is the orchestrator from now on
+  ledger check                       what is wrong with the two files; exit 1 if anything
+  ledger ask "<question>"            shows the decisions, before the user is asked anything
+  ledger ask "<question>" --nearest "<decision>" --new "<why it doesn't answer this>"
+                                     notes it as checked, so that the Stop hook lets it pass
+  ledger due                         prints HANDOVER DUE after 7 days or 40 compactions
+  ledger hooks                       the hooks for `.claude/settings.local.json`
+  ledger hook stop|ledger|decisions  what those hooks call
+  ledger selftest
+
+The hooks do nothing in any other thread, and never send one turn back twice.
+"""
+import datetime
+import json
+import os
+import pathlib
+import re
+import sys
+
+LIMIT = 9500  # characters per file: a hook's output is cut at 10,000
+SECTIONS = ["Lanes", "Waits for the user", "Owed to the user", "Holds", "Next", "Addresses and traps"]
+MAX_DAYS, MAX_COMPACTIONS = 7, 40
+ASKED_FOR = datetime.timedelta(hours=1)
+ME = "~/.claude/skills/orchestrate/ledger"
+
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc)
+
+
+def find():
+    """The nearest `.orchestrator` with an orchestrator in it, from the project folder upwards."""
+    at = pathlib.Path(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd()).resolve()
+    for folder in [at, *at.parents]:
+        if (folder / ".orchestrator").is_dir():
+            return folder / ".orchestrator"
+    return None
+
+
+def load(home):
+    try:
+        return json.loads((home / "orchestrator.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def save(home, data):
+    new = home / "orchestrator.json.new"
+    new.write_text(json.dumps(data, indent=1) + "\n")
+    new.replace(home / "orchestrator.json")
+
+
+def me(hook=None):
+    return os.environ.get("T3CODE_THREAD_ID") or (hook or {}).get("session_id") or os.environ.get("CLAUDE_CODE_SESSION_ID")
+
+
+def problems(home):
+    found = []
+    texts = {}
+    for name in ("state.md", "decisions.md"):
+        try:
+            texts[name] = (home / name).read_text()
+        except OSError:
+            found.append(f"{name} is missing")
+            continue
+        size = len(texts[name])
+        if size > LIMIT:
+            found.append(f"{name} has {size} characters, the limit is {LIMIT}: move what is finished to log.md"
+                         if name == "state.md" else
+                         f"{name} has {size} characters, the limit is {LIMIT}: make one general rule of several lines")
+    parts = re.split(r"^## +", texts.get("state.md", ""), flags=re.M)
+    by_name = {p.split("\n", 1)[0].strip(): p.split("\n", 1)[-1] for p in parts[1:]}
+    if "state.md" in texts:
+        found += [f"state.md has no part '## {s}'" for s in SECTIONS if s not in by_name]
+        found += [f"state.md has a part '## {s}' that doesn't belong there: log.md is for the rest"
+                  for s in by_name if s not in SECTIONS]
+    for line in by_name.get("Holds", "").splitlines():
+        if line.startswith("- ") and line.strip() != "- none" and not ("by:" in line and "until:" in line):
+            found.append(f"a hold without 'by:' (the user's words) or 'until:': {line[:80]}")
+    return found
+
+
+def questions(text):
+    """What the message asks the user. Not what it answers itself (bold, a heading, a table), nor what it quotes."""
+    text = re.sub(r"```.*?```", "", text, flags=re.S).rstrip()
+    # Bold at the very end is asked, before that it is answered.
+    text = re.sub(r"\*\*([^*]+\?)\*\*$", r"\1", text)
+    text = re.sub(r"`[^`]*`|\*\*.+?\*\*|“[^”]*”|\"[^\"\n]*\"|\[[^\]]*\]\([^)]*\)", "x", text)
+    lines = [l for l in text.splitlines() if not re.match(r"\s*([>|#])", l)]
+    return [s.strip() for l in lines for s in re.findall(r"[^.!?:]*[^.!?:\s]\?(?=\s|$)", l)]
+
+
+def hook_stop(home, data, hook):
+    if hook.get("stop_hook_active"):
+        return None
+    say = []
+    wrong = problems(home)
+    if wrong:
+        say.append("The orchestrator's files need mending before this turn ends:\n- " + "\n- ".join(wrong[:8]))
+    asked = questions(hook.get("last_assistant_message") or "")
+    checked = data.get("checked")
+    is_fresh = checked and now() - datetime.datetime.fromisoformat(checked) < ASKED_FOR
+    if asked and is_fresh:
+        save(home, {k: v for k, v in data.items() if k != "checked"})
+    elif asked:
+        say.append(
+            "Your message asks the user something that wasn't held against their decisions first:\n- " + "\n- ".join(asked[:4])
+            + f"\nRun `{ME} ask \"<question>\"` and read the decisions BROADLY: an answer to a similar case is the answer. "
+            "If one covers it, act on it and write your whole message again without the question. If it is really new, run "
+            "`ledger ask` with --nearest and --new, and write the whole message again. If it was no question to the user, "
+            "write the whole message again without the question mark.")
+    return json.dumps({"decision": "block", "reason": "\n\n".join(say)}) if say else None
+
+
+def hook_show(home, name):
+    path = home / name
+    text = path.read_text() if path.exists() else f"{name} is missing"
+    head = {"state.md": "Your ledger: what is true now. Trust it over the summary.",
+            "decisions.md": f"The user's standing decisions. Read them broadly. Before you ask the user anything: `{ME} ask`."}
+    return f"{head[name]} ({path})\n\n{text}"
+
+
+def run_hook(which):
+    try:
+        hook = json.load(sys.stdin)
+    except ValueError:
+        hook = {}
+    home = find()
+    data = load(home) if home else {}
+    if not data or data.get("thread") != me(hook):
+        return
+    if which == "stop":
+        out = hook_stop(home, data, hook)
+    else:
+        if which == "ledger" and hook.get("source") == "compact":
+            save(home, {**data, "compactions": data.get("compactions", 0) + 1})
+        out = hook_show(home, "state.md" if which == "ledger" else "decisions.md")
+    if out:
+        print(out)
+
+
+def due(data):
+    days = (now() - datetime.datetime.fromisoformat(data["since"])).days
+    count = data.get("compactions", 0)
+    is_due = days >= MAX_DAYS or count >= MAX_COMPACTIONS
+    return f"{'HANDOVER DUE (skill orchestrate, Handover)' if is_due else 'orchestrator'}: {days} days, {count} compactions"
+
+
+def ask(home, data, args):
+    if "--nearest" in args and "--new" in args:
+        question, nearest, new = args[0], args[args.index("--nearest") + 1], args[args.index("--new") + 1]
+        with open(home / "asked.log", "a") as log:
+            log.write(f"{now():%Y-%m-%d %H:%M} {question} | nearest: {nearest} | new: {new}\n")
+        save(home, {**data, "checked": now().isoformat()})
+        print("noted: ask it, short and once")
+        return
+    print((home / "decisions.md").read_text())
+    print(f"\nTo ask: {' '.join(args)}\nDoes a line above answer it, also for a similar case, or by its sense? Then don't ask: act on it.\n"
+          "Would you do the same whatever they answer? Then don't ask either.\n"
+          'Else: ledger ask "<question>" --nearest "<the nearest line>" --new "<why it doesn\'t answer this>"')
+
+
+def hooks():
+    def one(what):
+        return {"type": "command", "command": f"{ME} hook {what}", "timeout": 10}
+
+    return {"hooks": {"Stop": [{"hooks": [one("stop")]}],
+                      "SessionStart": [{"hooks": [one("ledger"), one("decisions")]}]}}
+
+
+def selftest():
+    import tempfile
+    for text, count in [
+        ("Shall I go ahead? One yes covers all of it.", 1),
+        ("**Is it full?** Yes, badly.", 0),
+        ("They said “should it come back?” and I built it.", 0),
+        ("## What now?\nNothing.", 0),
+        ("> is that so?\nYes.", 0),
+        ("It is live. Is that how you'd play? If so, I'll line it up.", 1),
+        ("Done. See https://example.com/a?b=c for more.", 0),
+        ("- Which of the two do you want?", 1),
+        ("It is built.\n\n**May it go live?**", 1),
+        ("**Your call:** may Peaks carry on by themselves?", 1),
+    ]:
+        assert len(questions(text)) == count, (text, questions(text))
+    with tempfile.TemporaryDirectory() as tmp:
+        home = pathlib.Path(tmp)
+        good = "# x\n" + "".join(f"\n## {s}\n- none\n" for s in SECTIONS)
+        (home / "state.md").write_text(good)
+        (home / "decisions.md").write_text("- rule\n")
+        assert problems(home) == []
+        hook = {"last_assistant_message": "All fine."}
+        assert hook_stop(home, {}, hook) is None
+        hook = {"last_assistant_message": "Shall I?"}
+        assert "Shall I?" in hook_stop(home, {}, hook)
+        assert hook_stop(home, {}, {**hook, "stop_hook_active": True}) is None
+        assert hook_stop(home, {"checked": now().isoformat()}, hook) is None
+        assert "checked" not in load(home)
+        (home / "state.md").write_text(good.replace("## Holds\n- none", "## Holds\n- the app waits"))
+        assert "hold" in problems(home)[0]
+        (home / "state.md").write_text(good + "## NOW\n" + "x" * LIMIT)
+        assert len(problems(home)) == 2
+    print("ok")
+
+
+def main():
+    args = sys.argv[1:]
+    what = args[0] if args else ""
+    if what == "hook":
+        return run_hook(args[1])
+    if what == "selftest":
+        return selftest()
+    if what == "hooks":
+        return print(json.dumps(hooks(), indent=2))
+    home = find()
+    if not home:
+        sys.exit("no .orchestrator folder here")
+    data = load(home)
+    if what == "claim":
+        save(home, {"thread": me(), "since": now().isoformat(), "compactions": 0, "before": data.get("thread")})
+        print(f"this thread ({me()}) is the orchestrator now")
+    elif what == "check":
+        found = problems(home)
+        sizes = ", ".join(f"{n} {len((home / n).read_text())}" for n in ("state.md", "decisions.md") if (home / n).exists())
+        print("\n".join(found) or f"fine ({sizes} of {LIMIT} characters)")
+        sys.exit(1 if found else 0)
+    elif what == "ask" and len(args) > 1:
+        ask(home, data, args[1:])
+    elif what == "due":
+        print(due(data) if data else "no orchestrator has claimed this folder")
+    else:
+        sys.exit(__doc__)
+
+
+if __name__ == "__main__":
+    main()
